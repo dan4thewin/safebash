@@ -123,3 +123,25 @@ $s == yes ]]`, `[[ … ]]` with an or-list tail of `:`, `- match "$s" "^a"` and
 `- z` (a constant function) all compile, and SB4018's advice still says to
 discard with `-` or an or-list `:` tail. q-for-without-in-list, which owns the
 empty-header refusal, is done (da4efe4d). The filed kind was bug.
+
+## Note, journal 753
+
+reject-nonadjacent-suppression leaves `- cmd &` as the one head `-` over a
+list. Probed in native, each job followed by `- wait` and `$(waitstatus)`:
+- **Void function job**: `- v &` and `v &` behave identically. Output, rerr
+  and waitstatus are the same when the body fails (the child's own check
+  reports it), exits 3, succeeds, or the child is killed by SIGTERM (no
+  report either way, waitstatus 143).
+- **External job**: today the `-` silences the wrapper's
+  `command failed (exit N)` report. waitstatus is the same either way.
+  DD55's direct-exec ruling removes that wrapper
+  (background-external-direct-exec), after which the `-` would change
+  nothing there either.
+- **Status or int function job**: the `-` is required; `s &` is SB4016
+  (unhandled call result).
+
+FLAG for DG: DD55 (2026-10-30 addendum, F6) keeps `- v &` legal for a void v
+because "a job has its own process status" (nonvoid.24). The `-` does not
+touch that status, so it discards nothing. Should an inert job `-` be
+SB4076 like `- v`, or stay legal?
+

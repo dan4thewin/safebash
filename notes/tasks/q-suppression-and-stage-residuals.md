@@ -109,9 +109,11 @@ either. Parentheses do not give a write a result, and a write cannot
 supply another calculation's operand value.
 ~~`q-arith-test-statement-status` now owns arithmetic enforcement and fixture
 migration.~~ Journal 751 implemented arithmetic enforcement and the fixture
-migration. R2's operand barrier retains its independent owner in
+migration. ~~R2's operand barrier retains its independent owner in
 `reject-nonadjacent-suppression`; a prefix refusal is not proof of that
-barrier. DD70's discard/effect rule for other operations remains intact.
+barrier.~~ Journal 753 refuses an assignment head's `-` (SB4076), the last
+route to an arithmetic operand; the barrier is an ICE now. DD70's
+discard/effect rule for other operations remains intact.
 
 ### Q2. Settled: direct external jobs; reject the redundant `exec` prefix
 
@@ -201,7 +203,8 @@ Probes: directory `exq/` in `files/port-exec-probes.tar.gz`.
 
 DD55's 2026-11-08 adjacency ruling settles the prefix's recipient:
 `- a || b` prefixes only `a`, not the whole list or `b`.
-`reject-nonadjacent-suppression` owns that enforcement. DG then chose
+~~`reject-nonadjacent-suppression` owns that enforcement.~~ Journals 752 and
+753 enforce it. DG then chose
 **reject** for consuming the discarded result. DD55/DD70/DD74/DD88 record
 the rule; `reject-discarded-status-consumers` owns enforcement and journal
 589 records the choice. This question is closed, not the implementation;

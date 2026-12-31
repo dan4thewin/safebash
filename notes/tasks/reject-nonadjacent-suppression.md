@@ -1,5 +1,6 @@
 title: "Require command-adjacent suppression; reject assignment prefixes and whole-list reach"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -207,3 +208,24 @@ through an assignment head, as in `- x=$(cmd) && …` and `- x=$(cmd) || …`.
   serve only assignment heads. Once no `-` reaches a list, delete the clause,
   retire or convert 55.200, and re-probe the barrier for the ICE conversion
   the journal-751 note describes.
+
+## Resolution, 2026-12-31
+
+Landed in native and C
+([journal 753](../journal/753-a-binding-has-nothing-to-discard.md)). A `-`
+before a binding is SB4076 at the `-`, whatever the value: scalar, cell and
+append bindings, literal values, captures in values or indices,
+multi-assignments and `return - x=…`, with or without taint. The advice
+names the actual repair: put the `-` on the command inside a capture that
+has a status, drop it where the binding has none, use the bare lookup form,
+or drop it where a condition, `&&`, `||` or `return` consumes the status
+(55.206-55.210; lookup.30/.31/.64/.65 still pin the lookup subset). Nothing
+is rewritten to an inner `-`.
+
+No head `-` reaches a list or an assignment's captures now, so the paths
+that once lowered one are ICEs: the arithmetic operand barrier in
+`lower_arith_test_stmt`, a suppressed assignment in `lower_suppressed_stmt`
+and a suppressed `&&`/`||` list in `lower_list_stmt`, each with a
+should_panic test. B84's `|| state.suppressed > 0` clause and the
+`return - x=…` stopgap are deleted. `- cmd &` stays legal. Retired: 55.194,
+55.200 and noreach.14; 55.201 keeps its three legal sources.

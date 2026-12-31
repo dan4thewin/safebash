@@ -178,3 +178,24 @@ use fresh ids for changed contracts and retain status-retention coverage
 where the source form remains legal.
 
 Probe sources: files/port-f6-probes.tar.gz (`f6b/r/`; R6, R7 and B84: `f6c/p/` for the q rows, `f6c/r/` for the r and s rows).
+
+## Delivered, journal 753 (2026-12-31)
+
+reject-nonadjacent-suppression landed; re-probed in native with
+`--no-taint`.
+- **R1**: all five rows are SB4076 at the `-`, with the capture advice
+  (`x=$(- cmd)`). The base binary ran `a1 []` and `[0]`. The strlen row
+  gets that advice because its nested capture has a status; the legal
+  repair is `x=$(strlen $(- /bin/false))`.
+- **R2**: its list form,
+  `- x=$(/bin/echo a) && (( n = ${m[$(/bin/false)]:-0} ))`, is SB4076
+  ("the status is for `&&` to test"); base printed `after 0 [a]`. The
+  barrier is an ICE.
+- **R4**: `- x=$(f)` for a void f is SB4076 ("a binding has none"); base
+  printed `[tok]`.
+- **R6, R7**: unchanged since journal 752. `- /bin/false || /bin/false` and
+  `- /bin/false || f` are SB4084 (discarded status consumed); `- f || …` for
+  a void f is SB4037 (predicate without `return`), as at base.
+- **B84**: `lower_list_stmt` no longer has a suppressed route to protect,
+  so its clause is gone and a `-` reaching a list is an ICE.
+

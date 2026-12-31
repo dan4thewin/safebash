@@ -111,8 +111,9 @@ empty).
 than treating it as shorthand for `x=$(- cmd)`: `-` belongs directly on
 the command whose result is discarded, not on its value binding. The same
 rule covers append and cell assignments; declarations retain their
-existing refusal. DD55 records the full rule and pending
-`reject-nonadjacent-suppression` enforcement. DD88/DD101's explicit
+existing refusal. DD55 records the full rule ~~and pending
+`reject-nonadjacent-suppression` enforcement~~; journal 753 enforces it
+(SB4076). DD88/DD101's explicit
 capture-condition exceptions remain handling forms, not permission for
 an assignment-level `-`.
 
@@ -123,8 +124,9 @@ another calculation or create fresh `$?`/`$(status)` permission.
 Capture conditions consume the captured operation's result, not an
 assignment result. ~~Arithmetic enforcement is queued in
 `q-arith-test-statement-status`;~~ Journal 751 implements arithmetic
-enforcement; ordinary assignment-prefix enforcement
-remains with `reject-nonadjacent-suppression`.
+enforcement; ~~ordinary assignment-prefix enforcement
+remains with `reject-nonadjacent-suppression`~~ journal 753 enforces
+ordinary assignment prefixes.
 
 ## Statement boundaries and binding lists (DG, 2026-11-09)
 

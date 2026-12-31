@@ -752,22 +752,24 @@ fn lower_arith_test_stmt(
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> BlockId {
+    // DD#55: none can stand over a `(( … ))` test. `- (( … ))` is SB4014, and
+    // a head `-` on a list the test closes is refused at parse (SB4084;
+    // SB4076 on an assignment). One arriving here would have reached through
+    // to the test, as `- x=$(cmd) && (( … ))` once did (noreach.14).
+    assert_eq!(
+        state.suppressed, 0,
+        "ICE: a `-` reached a `(( … ))` test — refused at parse: `- (( … ))` \
+         (SB4014), a head `-` on its list (SB4084; SB4076 on an assignment)"
+    );
     let ir_expr = crate::ir::Expr::new(
         crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
         stmt.span,
     );
     let val = expr_to_value(&ir_expr, state);
-    // DD#55 2026-10-30: a `-` discards the test's status, not its operands'.
-    // SB4014 refuses `- (( … ))` itself and SB4084 a command head's list, but
-    // an assignment head's `-` still reaches every operand of its list, as in
-    // `- x=$(cmd) && (( … ))` (noreach.14), until reject-nonadjacent-suppression.
-    let val =
-        super::functions::unsuppressed(state, |state| lift_int_func_calls(val, ssa, state, block));
-    ssa.block_mut(*block).insts.push(SsaInst::internal(
-        BuiltinCmd::LetExit,
-        vec![val],
-        state.suppressed == 0,
-    ));
+    let val = lift_int_func_calls(val, ssa, state, block);
+    ssa.block_mut(*block)
+        .insts
+        .push(SsaInst::internal(BuiltinCmd::LetExit, vec![val], true));
     *block
 }
 
@@ -781,6 +783,14 @@ fn lower_suppressed_stmt(
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
+    // A binding has no status (DD#71), and the value lift does not clear the
+    // counter, so a `-` here would discard its captures' statuses instead:
+    // `- x=$(cmd)` ran as `x=$(- cmd)`.
+    assert!(
+        !matches!(inner.kind, StmtKind::Assignment(_)),
+        "ICE: a `-` reached an assignment — the parser refuses it (SB4076; \
+         SB4014 when written as `(( … ))`)"
+    );
     check_void_suppression(inner, state);
     state.suppressed += 1;
     let result_block = lower_one(inner, ssa, state, block);
@@ -1051,6 +1061,20 @@ fn lower_list_stmt(
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
+    // `- cmd &` is the one head `-` that parses over a list and stands
+    // (DD#126): the job's command runs under it.
+    if l.op == ListOp::Background {
+        return lower_background(l, ssa, state, block);
+    }
+    // DD#55: a head `-` belongs to the command it stands before, and every one
+    // before `&&`/`||` is refused at parse. Under one, the right operand would
+    // run unchecked and `||`'s top-level reset would turn its failure into
+    // status 0 (`- /bin/false || /bin/false` exited 0, B84).
+    assert_eq!(
+        state.suppressed, 0,
+        "ICE: a `-` reached an `&&`/`||` list — refused at parse (SB4084; \
+         SB4076 on an assignment)"
+    );
     if let Some(done) = super::control_flow::lower_attest_list(l, ssa, state, block) {
         return done;
     }
@@ -1061,18 +1085,8 @@ fn lower_list_stmt(
     // short-circuit `Branch`, so `mark_unchecked_in_conditions` already unchecks
     // it. At top level the rightmost operand's status is discarded → it stays
     // checked and aborts (bare-command-uncaught).
-    //
-    // Suppression consumes the status too: under `-` the right operand runs
-    // unchecked, so its completing says nothing about success, and `||`'s
-    // top-level reset would turn a failed right side into status 0
-    // (`- /bin/false || /bin/false` exited 0, B84). A command head is SB4084
-    // now; only an assignment head (`- x=$(/bin/false) || /bin/false`) still
-    // takes a whole list, until reject-nonadjacent-suppression.
-    let caught = state.result_context.consumes_result() || state.suppressed > 0;
-    match l.op {
-        ListOp::And | ListOp::Or => lower_short_circuit(l, ssa, state, block, caught),
-        ListOp::Background => lower_background(l, ssa, state, block),
-    }
+    let caught = state.result_context.consumes_result();
+    lower_short_circuit(l, ssa, state, block, caught)
 }
 
 /// `left && right` / `left || right`. One implementation: the two differ only
@@ -1315,6 +1329,53 @@ mod invariant_tests {
         let (mut ssa, mut state, block) = fixtures();
         let negated = stmt(StmtKind::Negated(Box::new(inner)));
         lower_one(&negated, &mut ssa, &mut state, block);
+    }
+
+    fn parsed(src: &str) -> Statement {
+        let (program, _) = crate::parse::parse(src).unwrap();
+        program.statements[0].clone()
+    }
+
+    /// DD#55: a head `-` belongs to the command it stands before, so the
+    /// parser refuses every one written before `&&`/`||`. Under one, the
+    /// right operand ran unchecked and `||` reset its failure to status 0
+    /// (B84).
+    #[test]
+    #[should_panic(expected = "refused at parse (SB4084; SB4076 on an assignment)")]
+    fn a_dash_cannot_reach_an_and_or_list() {
+        let list = parsed("/bin/true && /bin/true");
+        let StmtKind::List(l) = &list.kind else {
+            unreachable!("`a && b` parses as a list")
+        };
+        let (mut ssa, mut state, block) = fixtures();
+        state.suppressed = 1;
+        lower_list_stmt(l, &list, &mut ssa, &mut state, block);
+    }
+
+    /// No `-` stands over a `(( … ))` test, alone or as the operand of a list
+    /// whose head carries one: `- x=$(cmd) && (( … ))` reached it.
+    #[test]
+    #[should_panic(
+        expected = "`- (( … ))` (SB4014), a head `-` on its list (SB4084; SB4076 on an assignment)"
+    )]
+    fn a_dash_cannot_reach_an_arithmetic_test() {
+        let test = parsed("(( 1 != 0 ))");
+        let StmtKind::ArithTest(expr) = &test.kind else {
+            unreachable!("`(( a != b ))` parses as a test")
+        };
+        let (mut ssa, mut state, mut block) = fixtures();
+        state.suppressed = 1;
+        lower_arith_test_stmt(expr, &test, &mut ssa, &mut state, &mut block);
+    }
+
+    /// DD#71: a binding has no status. Lowered under a `-`, its capture's
+    /// check was dropped, so `- x=$(cmd)` ran as `x=$(- cmd)`.
+    #[test]
+    #[should_panic(expected = "the parser refuses it (SB4076; SB4014 when written as `(( … ))`)")]
+    fn a_dash_cannot_reach_an_assignment() {
+        let binding = parsed("x=$(/bin/true)");
+        let (mut ssa, mut state, block) = fixtures();
+        lower_suppressed_stmt(&binding, &mut ssa, &mut state, block);
     }
 }
 

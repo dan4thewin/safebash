@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=886
+plan=888
 echo "1..$plan" >&3
 
 set +e
@@ -4798,18 +4798,10 @@ SASH_CFLAGS=--no-taint run_sash 'if x=$(/bin/echo $(/bin/false) | /bin/cat) { ec
 echo done'
 [[ $rc = 0 && $out = $'no\ndone' && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.13
 
-# noreach.14 a capture in an arithmetic test's operand, under a `-` that
-#            reaches the test through its list. Source `- (( … ))` is SB4014
-#            since journal 751, and a command head's list is SB4084 since
-#            journal 752 (the `-` leaves `&&` no status to test), so the
-#            vehicle is an assignment head until reject-nonadjacent-suppression
-#            makes the `-` command-local.
-SASH_CFLAGS=--no-taint run_sash 'map m
-m[k]=1
-- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes
-echo after
-echo "x=[$x]"'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.14
+# noreach.14 is retired (journal 753). It pinned a capture in an arithmetic
+# test's operand under a `-` that reached the test through its list, and its
+# last vehicle, an assignment head's `-`, is SB4076 now (55.210). A `-` belongs
+# to the command it stands before, so no route to that operand is left.
 
 # noreach.15 an int call assigned in an arithmetic statement
 run_sash 'fn h -> int { /bin/false; return 3 }
@@ -4843,9 +4835,9 @@ echo done'
 # program with that status, as a lone `- /bin/false` does (DD#126). On the
 # operand route, `a || - b`, the reset ran after b and turned its discarded
 # failure into 0; it now runs before b, so b's own status is the result and
-# an operand that sets none (`- wait`) still clears the left failure. 55.200
-# is B84's remaining route, an assignment head's `-` over the whole list,
-# until reject-nonadjacent-suppression; 55.201 holds the controls.
+# an operand that sets none (`- wait`) still clears the left failure. 55.200,
+# B84's last route, an assignment head's `-` over the whole list, is retired
+# (journal 753): that `-` is SB4076 now (55.210). 55.201 holds the controls.
 #
 # 55.197 an external right side's own status, not the left side's 1
 run_sash '/bin/false || - /bin/sh -c "exit 3"'
@@ -4863,15 +4855,10 @@ int s=$(waitstatus)
 echo "s=$s"'
 [[ $rc = 0 && $out = s=3 && -z $err && -z $rerr ]]; chk 55.199
 
-# 55.200 an assignment head's `-` over the list: the right side runs unchecked
-SASH_CFLAGS=--no-taint run_sash '- x=$(/bin/false) || /bin/sh -c "exit 3" sh "$x"'
-[[ $rc = 3 && -z $out && -z $err && -z $rerr ]]; chk 55.200
-
 # 55.201 right sides that succeed, do not run, or set no status exit 0
 bad=0
 for source in '/bin/false || - /bin/true' '/bin/true || - /bin/false' \
-    $'/bin/true &\n/bin/false || - wait' \
-    '- x=$(/bin/false) || /bin/sh -c "exit 0" sh "$x"'; do
+    $'/bin/true &\n/bin/false || - wait'; do
     SASH_CFLAGS=--no-taint run_sash "$source"
     [[ $rc = 0 && -z $out && -z $err && -z $rerr ]] || bad=1
 done
@@ -5862,16 +5849,9 @@ dsi 1:30 f f "$dsc_cond" 'fn f -> int { return 3 }; if - f { echo y }'
 dsc 1:13 cmd "$dsc_cond" 'str s=a; if - [[ $s == a ]] { echo y }'
 [[ $bad = 0 ]]; chk 55.193
 
-# 55.194 `return - <assignment>` stays SB4014 until a `-` before an
-# assignment is command-local (reject-nonadjacent-suppression)
-bad=0
-for source in $'fn g { return /bin/false }\nfn f { return - x=$(g) }\nf || echo no' \
-    $'str x\nfn f { return - x=1 && /bin/true }\nf || echo no'; do
-    run_sash "$source"
-    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
-       && $err == *':2:15: error [SB4014] return: expected a status producer (a command, `[[ … ]]`, or `(( … ))`)'* ]] || bad=1
-done
-[[ $bad = 0 ]]; chk 55.194
+# 55.194 is retired (journal 753). It pinned SB4014 for `return - <assignment>`,
+# which is SB4076 now, like any `-` before a binding: 55.209 has the capture
+# whose status `return` would pass on, and 55.207 the binding with none.
 
 # 55.195 `return` passes on a pipeline that keeps an unsuppressed stage: its
 # aggregate is that stage's status. Base refused the leading `-` (SB4014)
@@ -5970,6 +5950,131 @@ kept 2:6 SB4030 'SB4030] int function `g` used as a pipeline stage' \
 dsc 2:6 pipe "$dsc_cond" $'fn v { echo v }\nif - v | - /bin/cat { echo y }'
 dsc 2:17 pipe "$dsc_ret" $'fn v { echo v }\nfn f { return - v | - /bin/cat }\nf || echo n'
 [[ $bad = 0 ]]; chk 55.205
+
+# --- DD#55/DD#71: a binding has no status, so a `-` before one has nothing
+# to discard (SB4076, journal 753). It used to discard the status of the
+# captures in the value, running `- x=$(cmd)` as `x=$(- cmd)`. Each program
+# reports one SB4076 at the `-`, whose advice says where a `-` could stand
+# instead, if anywhere: on a captured command with a status that the
+# capture's own `-` could discard, unless something takes that status.
+dsb_cap='— put it on the command inside the capture (`x=$(- cmd)`)'
+dsb_none='— a binding has none. Drop the `-`'
+dsb_look='— put it inside a bare lookup capture (`x=$(- arg N)` or `x=$(- getenv NAME)`); a defaulted lookup has no status to discard'
+dsb_here='here, where the status is for'
+dsb_drop='— drop the `-`'
+
+# dsb POS TAIL SOURCE: SOURCE reports one SB4076 at POS, ending in TAIL;
+# else bad=1
+dsb() {
+    run_sash "$3"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *":$1: error [SB4076] \`-\` cannot discard a binding's result $2"* ]] || bad=1
+}
+
+# 55.206 a captured command with a status: an external, in an append, an
+# element, a subscript, a word or a list's last operand; a status function,
+# a pipeline, a builtin, an operation or a match intrinsic, an isolated call
+# and an expansion head (SB5011's once the `-` moves). One such capture in a
+# word is enough
+bad=0
+dsb 1:1 "$dsb_cap" '- x=$(/bin/false)'
+dsb 2:1 "$dsb_cap" $'str x=a\n- x+=$(/bin/false)'
+dsb 2:1 "$dsb_cap" $'array a=()\n- a[0]=$(/bin/false)'
+dsb 2:1 "$dsb_cap" $'map m\n- m[k]=$(/bin/false)'
+dsb 2:1 "$dsb_cap" $'map m\n- m[$(/bin/echo k)]=v'
+dsb 1:1 "$dsb_cap" '- x="p$(/bin/false)"'
+dsb 1:14 "$dsb_cap" '/bin/true || - x=$(/bin/false)'
+dsb 2:1 "$dsb_cap" $'fn s { return 1 }\n- x=$(s)'
+dsb 1:1 "$dsb_cap" '- x=$(/bin/false | /bin/cat)'
+dsb 1:1 "$dsb_cap" '- x=$(printf %s a)'
+dsb 1:1 "$dsb_cap" '- x=$(mkdtemp)'
+dsb 1:1 "$dsb_cap" '- x=$(sub a b aaa)'
+dsb 2:1 "$dsb_cap" $'fn f { echo a }\n- x=$(exec f)'
+dsb 2:1 "$dsb_cap" $'str c=/bin/false\n- x=$("$c")'
+dsb 2:1 "$dsb_cap" $'str s=abc\n- x="$(strlen "$s")$(/bin/false)"'
+[[ $bad = 0 ]]; chk 55.206
+
+# 55.207 nothing to discard, whatever takes the status: a plain or an
+# arithmetic value; a capture of a void or int function, of a value
+# intrinsic, of a producer whose own `-` or `!` consumes its status, of a
+# statement builtin, of a list or of a compound; a defaulted lookup and a
+# file read. A `-` before several bindings stands before the first alone
+bad=0
+dsb 1:1 "$dsb_none" '- x=1'
+dsb 1:1 "$dsb_none" '- x=1 y=$(/bin/false)'
+dsb 1:1 "$dsb_none" '- x=$(( 1 + 2 ))'
+dsb 3:1 "$dsb_none" $'fn h -> int { return 3 }\nint n=0\n- n=$(( (h) ))'
+dsb 2:1 "$dsb_none" $'fn g { echo v }\n- x=$(g)'
+dsb 2:1 "$dsb_none" $'fn h -> int { return 3 }\n- x=$(h)'
+dsb 1:1 "$dsb_none" '- x=$(strlen abc)'
+dsb 1:1 "$dsb_none" '- x=$(random)'
+dsb 2:1 "$dsb_none" $'map m=([k]=v)\n- x=$(keys m)'
+dsb 1:1 "$dsb_none" '- x=$(- /bin/false)'
+dsb 1:1 "$dsb_none" '- x=$(! /bin/false)'
+dsb 1:1 "$dsb_none" '- x=$(cd /)'
+dsb 1:1 "$dsb_none" '- x=$(/bin/true; /bin/false)'
+dsb 1:1 "$dsb_none" '- x=$(if /bin/true { echo a })'
+dsb 1:1 "$dsb_none" '- x=$(</etc/hostname)'
+dsb 1:4 "$dsb_none" 'if - x=1 { echo y }'
+dsb 1:4 "$dsb_none" 'if - x=$(arg 1 d) { echo y }'
+dsb 2:4 "$dsb_none" $'fn h -> int { return 3 }\nif - x=$(h) { echo y }'
+dsb 2:15 "$dsb_none" $'str x\nfn f { return - x=1 && /bin/true }\nf || echo no'
+[[ $bad = 0 ]]; chk 55.207
+
+# 55.208 a lookup capture: the `-` belongs on a bare lookup inside, whose
+# presence status it discards (DD#101). lookup.30 and lookup.31 pin only the
+# code and the subject
+bad=0
+dsb 1:1 "$dsb_look" '- x=$(arg 1)'
+dsb 1:1 "$dsb_look" '- x=$(getenv SASH_SPEC_UNSET)'
+dsb 1:1 "$dsb_look" '- x=$(arg 1 d)'
+[[ $bad = 0 ]]; chk 55.208
+
+# 55.209 where something takes the status of a capture the `-` might have
+# meant, the advice is to drop the `-`, naming the consumer: a condition,
+# `||`, `&&` or `return`, for a list's head or an operand. Two such `-` are
+# two errors
+bad=0
+dsb 1:4 "$dsb_here $dsc_cond $dsb_drop" 'if - x=$(/bin/false) { echo y }'
+dsb 1:7 "$dsb_here $dsc_cond $dsb_drop" 'while - x=$(/bin/false) { break }'
+dsb 1:31 "$dsb_here $dsc_cond $dsb_drop" \
+    'if /bin/false { echo a } elif - x=$(/bin/false) { echo b }'
+dsb 1:17 "$dsb_here $dsc_cond $dsb_drop" 'if /bin/true && - x=$(/bin/true) { echo y }'
+dsb 1:20 "$dsb_here $dsc_cond $dsb_drop" 'if [[ a == a ]] && - x=$(/bin/true) { echo y }'
+dsb 1:4 "$dsb_here $dsc_cond $dsb_drop" 'if - x=$(arg 1) { echo y }'
+dsb 1:4 "$dsb_here $dsc_or $dsb_drop" 'if - x=$(/bin/true) || /bin/false { echo y }'
+dsb 1:1 "$dsb_here $dsc_or $dsb_drop" '- x=$(/bin/false) || echo b'
+dsb 1:1 "$dsb_here $dsc_and $dsb_drop" '- x=$(/bin/false) && echo b'
+dsb 1:14 "$dsb_here $dsc_and $dsb_drop" '/bin/true && - x=$(/bin/true) && /bin/true'
+dsb 2:15 "$dsb_here $dsc_ret $dsb_drop" \
+    $'fn g { return /bin/false }\nfn f { return - x=$(g) }\nf || echo no'
+for pos in 1:1 1:21; do
+    kept $pos 'SB4076 SB4076' \
+        "SB4076] \`-\` cannot discard a binding's result $dsb_here $dsc_and $dsb_drop" \
+        '- x=$(/bin/true) && - y=$(/bin/true) && /bin/true'
+done
+[[ $bad = 0 ]]; chk 55.209
+
+# 55.210 the refusal stands without the taint pass, and leaves no route into
+# an operand: B84's list (55.200 was its last route), noreach.14's arithmetic
+# test, and an arithmetic value and a parameter expansion whose subscripts
+# capture. Base ran each `-` over those captures. The control: a capture's own
+# `-` in such a subscript still discards its command's status
+bad=0
+SASH_CFLAGS=--no-taint dsb 1:1 "$dsb_here $dsc_or $dsb_drop" \
+    '- x=$(/bin/false) || /bin/sh -c "exit 3" sh "$x"'
+SASH_CFLAGS=--no-taint dsb 3:1 "$dsb_here $dsc_and $dsb_drop" \
+    $'map m\nm[k]=1\n- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes'
+SASH_CFLAGS=--no-taint dsb 4:1 "$dsb_cap" \
+    $'map m\nm[k]=1\nint n=0\n- n=$(( ${m[$(/bin/false)]:-0} + 1 ))'
+SASH_CFLAGS=--no-taint dsb 3:1 "$dsb_cap" $'map m\nm[k]=1\n- x=${m[$(/bin/false)]:-0}'
+SASH_CFLAGS=--no-taint run_sash 'map m
+m[k]=1
+int n=0
+n=$(( ${m[$(- /bin/false)]:-0} + 1 ))
+echo "n=$n"'
+[[ $rc = 0 && $out = n=1 && -z $err && -z $rerr ]] || bad=1
+[[ $bad = 0 ]]; chk 55.210
 
 set -e
 tally

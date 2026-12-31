@@ -109,8 +109,12 @@ recommendation, since the SB5007 rows and the `!`/return twins already do), or
 
 Re-probed in native against base 8bce0798. Every row is unchanged except
 that `- (( a++ ))` is now SB4014. d02 is still SB4023: the parser refuses
-the comma list before the `-`, which still reaches the whole list until
-`reject-nonadjacent-suppression` binds it to the adjacent command.
+the comma list before the `-`~~, which still reaches the whole list until
+`reject-nonadjacent-suppression` binds it to the adjacent command~~.
+
+Journal 753: d02 is unchanged. No head `-` reaches a list now, so without
+the comma refusal d02 would meet `- (( … ))`'s SB4014, as
+`- (( a<3 )) && echo y` does.
 
 DD31 rule 6 now makes an arithmetic `&&`/`||`/`!` operand a truth-valued
 condition. `(( a )) || echo y` and `/bin/true && (( a )) && echo y` are

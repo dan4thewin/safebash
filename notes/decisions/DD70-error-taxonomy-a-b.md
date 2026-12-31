@@ -206,9 +206,10 @@ statement-effect check still applies.)
 **Command adjacency (DG, 2026-11-08; DD55).** The `X` being prefixed is
 one command or call, not an assignment or a whole logical list.
 `- x=$(cmd)` is rejected; write `x=$(- cmd)`. In `- a || b` the prefix
-belongs only to `a`, never to `b`. Enforcement of adjacency is queued in
-`reject-nonadjacent-suppression`; result-kind, no-reach and fatal-fault
-rules remain unchanged.
+belongs only to `a`, never to `b`. ~~Enforcement of adjacency is queued in
+`reject-nonadjacent-suppression`;~~ Adjacency is enforced (SB4076 before a
+binding, journal 753; SB4084 before a consumed list operand, journal 752);
+result-kind, no-reach and fatal-fault rules remain unchanged.
 
 **Discard is not a status producer (DG, 2026-11-08; DD55).** A directly
 suppressed result cannot feed a condition, an `&&`/`||` decision or a

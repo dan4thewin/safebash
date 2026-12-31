@@ -1761,7 +1761,6 @@ fn validate_nested(
     diags: &mut Vec<Diagnostic>,
     syntax: Syntax,
 ) {
-    check_lookup_binding_suppression(stmt, diags);
     match &stmt.kind {
         StmtKind::List(l) => {
             let left_cond = matches!(l.op, ListOp::And | ListOp::Or) || in_condition;
@@ -1799,41 +1798,6 @@ fn validate_children(
 ) {
     for s in stmts {
         validate_stmt_ctx(s, diags, in_condition, syntax);
-    }
-}
-
-fn check_lookup_binding_suppression(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    let StmtKind::Suppressed(inner) = &stmt.kind else {
-        return;
-    };
-    if prefixes_lookup_binding(inner) {
-        diags.push(Diagnostic::error_span(
-            stmt.span,
-            "SB4076",
-            "`-` cannot discard a binding's result — put it inside a bare lookup \
-             capture (`x=$(- arg N)` or `x=$(- getenv NAME)`); a defaulted lookup \
-             has no status to discard"
-                .to_string(),
-        ));
-    }
-}
-
-fn prefixes_lookup_binding(stmt: &Statement) -> bool {
-    match &stmt.stage_body().kind {
-        StmtKind::List(list) => prefixes_lookup_binding(&list.left),
-        StmtKind::Assignment(_) => {
-            let mut found = false;
-            crate::ir::walk_all_exprs(stmt, &mut |expr| {
-                found |= matches!(
-                    &expr.kind,
-                    ExprKind::CommandSubstitution(capture)
-                        if capture.producer().value_command()
-                            .is_some_and(|c| matches!(expr_literal_str(&c.name), "arg" | "getenv"))
-                );
-            });
-            found
-        }
-        _ => false,
     }
 }
 

@@ -361,6 +361,12 @@ pub struct Scanner {
     /// assignment erases its spelling too, which a `-` before it must still
     /// see ([`Scanner::wrote_arith_command`]).
     arith_commands: Vec<crate::ir::Span>,
+    /// Each `-` that stood before a status slot's operand, with what that
+    /// slot's consumer does with the status, innermost slot first. A binding
+    /// has no status to discard, and where a consumer takes the status, the
+    /// refusal of a `-` before one says to drop it rather than move it into
+    /// the capture ([`Scanner::slot_dash_consumer`]).
+    slot_dashes: Vec<(crate::ir::Span, String)>,
     /// First construct whose closing delimiter ran off the end of the source:
     /// `(offset of the opener, what it was)`. The scan-to-closer helpers all
     /// stopped at end-of-input and silently pretended they had found the
@@ -414,6 +420,7 @@ impl Scanner {
             juxtaposed_braces: Vec::new(),
             arith_command_end: None,
             arith_commands: Vec::new(),
+            slot_dashes: Vec::new(),
             unterminated: None,
             attached_hash: None,
             bad_escape: None,
@@ -529,6 +536,22 @@ impl Scanner {
     /// Whether the statement beginning at `at` was written `(( … ))`.
     pub fn wrote_arith_command(&self, at: crate::ir::Span) -> bool {
         self.arith_commands.contains(&at)
+    }
+
+    /// Record that each `-` at `dashes` stood in a status slot whose
+    /// consumer does what `consumer` says with the status. Slots are judged
+    /// as they close, so an inner one is recorded first.
+    pub fn note_slot_dashes(&mut self, dashes: Vec<crate::ir::Span>, consumer: String) {
+        self.slot_dashes
+            .extend(dashes.into_iter().map(|at| (at, consumer.clone())));
+    }
+
+    /// What the consumer of the innermost status slot the `-` at `at` stood
+    /// in does with the status, if it stood in one.
+    pub fn slot_dash_consumer(&self, at: crate::ir::Span) -> Option<&str> {
+        self.slot_dashes
+            .iter()
+            .find_map(|(span, consumer)| (*span == at).then_some(consumer.as_str()))
     }
 
     /// Whether the last token consumed was a `(( … ))` command's `))`.

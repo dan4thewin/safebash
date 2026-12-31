@@ -68,7 +68,7 @@
     5. `!` consumes and inverts one boolean/status result; its result must itself be consumed.
     6. `- COMMAND` discards that eligible command/call result only.
         1. No reach into operand evaluation or called bodies; fatal faults remain fatal.
-        2. No prefix on assignments, mutations, resultless control flow, declarations or control transfers.
+        2. No prefix on assignments (SB4076, with any value), mutations, resultless control flow, declarations or control transfers.
         3. A discarded result cannot also be consumed: not as a condition, a consumed `&&`/`||` operand or a `return` producer (SB4084), nor as a capture condition (SB4025). A pipeline with `-` on every stage has nothing left to consume.
         4. No `!` combined with `-` on the same unit.
     7. Reject known result-only unused work, even with explicit discard; retain useful effects and uncertain cases.

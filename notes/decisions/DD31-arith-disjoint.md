@@ -84,8 +84,9 @@ bare tests and calculations, statement commas with a non-mutation part, and
 the migration of status-source fixtures.~~ Journal 751 implements the rest.
 A write leaves no status and a bare test or calculation is SB5007. Source
 `-` on arithmetic is a parse error, SB4014. A statement comma holds only
-mutations. Ordinary assignment prefixes
-remain with `reject-nonadjacent-suppression`; the comma tasks retain their
+mutations. ~~Ordinary assignment prefixes
+remain with `reject-nonadjacent-suppression`;~~ Journal 753 refuses ordinary
+assignment prefixes (SB4076); the comma tasks retain their
 shared classification and list-placement work. Journal 593 records the
 ruling.
 

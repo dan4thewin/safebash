@@ -281,11 +281,20 @@ DD88/DD101 capture conditions remain
 legal handling forms; they do not license an outer assignment `-`.
 No body, operand, taint or fatal-fault boundary changes.
 
-**Partial enforcement:** bindings containing `arg`/`getenv` lookups reject
+~~**Partial enforcement:** bindings containing `arg`/`getenv` lookups reject
 an outer prefix, including quoted and concatenated values (DD101; journal 663).
 `reject-nonadjacent-suppression` still owns the other assignment refusals,
 command-local list binding/classification and remaining arithmetic-operand
-reach repair. Journal 588 records the original policy.
+reach repair.~~ **Enforced** (journal 753). A `-` before any binding is
+SB4076 at the `-`, whatever its value: scalar, append, cell or index, as a
+statement, a condition, a list operand or a `return` producer. The advice
+says where a `-` could stand instead: on a captured command whose status the
+capture's own `-` could discard (`x=$(- cmd)`), inside a bare lookup capture,
+or nowhere. Where a condition, `&&`, `||` or `return` takes that status, it
+says to drop the `-` and names the consumer. A `-` before several bindings
+(`- x=1 y=…`) stands before the first alone. With SB4084, no `-` now reaches
+a list operand or an arithmetic test, and lowering asserts both (ICEs).
+Journal 588 records the original policy.
 
 ### A discarded status cannot be consumed (DG, 2026-11-08)
 
@@ -352,9 +361,11 @@ status is SB4025 at the assignment, as DD101's lookup forms have been since
 journal 663. Earlier refusals of overlapping spellings (SB4016, SB4019,
 SB4024, SB4025 with SB4076, SB4037, SB4053) keep their codes. `- a &`, a
 redirected `- a 2>f` statement and a partially suppressed pipeline stay
-legal. An assignment head's `-` still covers its whole list
+legal. ~~An assignment head's `-` still covers its whole list
 (`- x=$(cmd) || b`) until `reject-nonadjacent-suppression` makes it
-command-local; `return - x=…` is SB4014 meanwhile.
+command-local; `return - x=…` is SB4014 meanwhile.~~ An assignment head's
+`-` is SB4076 since journal 753, `return - x=…` included, so no `-` covers
+a list.
 
 ### No inert prefix on a value-intrinsic capture (DG, 2026-11-08)
 
@@ -493,9 +504,10 @@ refused, and parentheses give a write no result (DD31; journal 729).
 ~~`q-arith-test-statement-status` still owns the rest of the arithmetic
 contract, including the fresh status permission a write still leaves and
 source `-` on arithmetic.~~ Journal 751 enforces the rest: a write leaves no
-status, and source `-` on arithmetic is SB4014. Ordinary assignment prefixes and the no-reach
-repair retain their owner in `reject-nonadjacent-suppression`. Journal 593
-records the policy.
+status, and source `-` on arithmetic is SB4014. ~~Ordinary assignment prefixes and the no-reach
+repair retain their owner in `reject-nonadjacent-suppression`.~~ Journal 753
+refuses ordinary assignment prefixes (SB4076), so no `-` reaches an
+arithmetic operand. Journal 593 records the policy.
 
 ### Control-flow statements have no result (DG, 2026-11-09)
 
@@ -1417,10 +1429,11 @@ These are checked as if the `-` were absent:
   there (`- echo $(g)`);
 - ~~a capture or `-> int` call in the operands of a suppressed `(( ))` test.~~
   DD31 rejects the prefixed form itself; legal arithmetic operands remain checked.
-  Until `reject-nonadjacent-suppression` makes a list prefix command-local,
-  ~~a `-`~~ an assignment head's `-` still reaches a later test in its list
+  ~~Until `reject-nonadjacent-suppression` makes a list prefix command-local,
+  an assignment head's `-` still reaches a later test in its list
   (a command head's list is SB4084 since journal 752), and that test's
-  operands stay checked (noreach.14).
+  operands stay checked (noreach.14).~~ Since journal 753 no `-` reaches a
+  later test in its list, and the test's lowering asserts it (an ICE).
 
 So `fn f { /bin/false; echo x; return 1 }; - f` now aborts at the
 `/bin/false`; it used to print `x` and carry on. `f`'s `return 1` is still
@@ -1440,8 +1453,9 @@ statement after the fact. That is what reached into bodies, and it is
 deleted.
 
 **Pins**, by reversion stub in both modes: removing the take in
-`lower_inlined_body` turns noreach.1, .3, .4, .6 and .15 red; removing the
-`(( ))` operand barrier turns noreach.14 red; removing both takes (the one
+`lower_inlined_body` turns noreach.1, .3, .4, .6 and .15 red; ~~removing the
+`(( ))` operand barrier turns noreach.14 red;~~ (that barrier is an ICE and
+noreach.14 is retired since journal 753) removing both takes (the one
 in `unsuppressed`, which every barrier calls, and the one in
 `lower_inlined_body`) turns all six red plus supval.21, noreach.7, .8, .10,
 .11, .13 and .16. supval.7, .8, .18-.20 and noreach.5, .9, .12 are the
@@ -1456,9 +1470,10 @@ compound prefixes unchanged; the historical probes remain in
 
 DG's 2026-11-08 adjacency ruling above rejects the assignment prefixes,
 including the void-function-capture route, and the no-reach rule requires
-arithmetic-write operands to stay checked. Enforcement is queued in
-`reject-nonadjacent-suppression`; compound refusal is enforced (journal
-741). DG also rejected R3's status-less value-intrinsic captures
+arithmetic-write operands to stay checked. ~~Enforcement is queued in
+`reject-nonadjacent-suppression`;~~ Journal 753 enforces both; compound
+refusal is enforced (journal 741). DG also rejected R3's status-less
+value-intrinsic captures
 (journal 590); journal 741 enforces that too. ~~The historical
 noreach.12 spelling needs review when that rule lands: a refusal for an
 inert prefix cannot stand in for proof of the operand barrier.~~
@@ -1477,12 +1492,14 @@ reached the same way still loses its operand's failure, as at base:
 under `--no-taint`.~~ Journal 752 refuses that command head's list
 (SB4084), so noreach.14 now reaches the test from an assignment head:
 `- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes`.
-Re-proved by stub: without the barrier it prints `after` and exits 0. A
+Re-proved by stub: without the barrier it prints `after` and exits 0. ~~A
 write reached the same way still loses its operand's failure, as at base:
 `- x=$(/bin/echo a) && (( n = ${m[$(/bin/false)]:-0} ))` continues with
 `n` 0 under `--no-taint`. `reject-nonadjacent-suppression` owns that repair.
 Once a list prefix binds only its adjacent command, no `-` reaches
-arithmetic, and that task reconsiders the barrier and noreach.14.
+arithmetic, and that task reconsiders the barrier and noreach.14.~~
+Journal 753 refuses the assignment head's `-` (SB4076; 55.210), so no `-`
+reaches arithmetic. The barrier is an ICE now, and noreach.14 is retired.
 
 Specs: errors.sh noreach.1-noreach.16. Rewritten to the rule: errors.sh
 supval.7, supval.8 and supval.18-supval.21. Journal 548.
@@ -1509,5 +1526,8 @@ A final `a || - b` ends the program, or a background job's
 55.197-55.199). On that operand route the `||` reset ran after b and
 turned its discarded failure into 0. It now runs before b, so an operand
 that sets no status (`- wait`) still clears the left failure (55.201).
-55.200 pins the assignment head's whole-list route, which keeps B84's
-retention until `reject-nonadjacent-suppression` removes that route.
+~~55.200 pins the assignment head's whole-list route, which keeps B84's
+retention until `reject-nonadjacent-suppression` removes that route.~~
+Journal 753 removes that route (SB4076) and retires 55.200. No `-` reaches
+an `&&`/`||` list now; its lowering asserts that (an ICE), and B84's clause
+is gone.

@@ -123,7 +123,7 @@ pub(super) fn lower_attest_list(
     let usage = AttestUse::Logical {
         right_on_success: (list.op == ListOp::And) != negated,
         negated,
-        caught: state.result_context.consumes_result() || state.suppressed > 0,
+        caught: state.result_context.consumes_result(),
         is_or: list.op == ListOp::Or,
     };
     // Both outcomes need a block: a skipped right operand still returns the
