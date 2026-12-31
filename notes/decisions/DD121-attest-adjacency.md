@@ -187,8 +187,14 @@ its ordinary attest-all, and R3 still permits explicit `:!` reads of
 unresolved input. An earlier binding left unresolved cannot be cleared
 by an attest of the final binding. No batch-scoped signal deferral is
 introduced: DD128 protects each legal acquisition/resolution unit.
-The binding-list enforcement and preservation controls are pending in
-`q-statement-form-residuals`; journal 599 records the ruling.
+~~The binding-list enforcement and preservation controls are pending in
+`q-statement-form-residuals`; journal 599 records the ruling.~~ Journal 599
+records the ruling, and journal 754 implements it for declaration lists,
+which had been exempt as a whole (plain lists already measured each
+binding). A clean or bare declarator after a capture intervenes, two
+captures cannot be attested in turn after their declaration, and only the
+final declarator keeps its adjacency (taint.sh bfb.39-bfb.42).
+sigguard.17-sigguard.19 pin the matching per-declarator signal windows.
 
 ~~A call to a function with exactly one call site is measured the same way: the
 function's body counts as one compound statement of the caller, so an attest

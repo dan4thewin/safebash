@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=601
+plan=605
 echo "1..$plan" >&3
 
 set +e
@@ -1151,6 +1151,64 @@ fn f {
 f'
 [[ $rc != 0 && -z $out \
    && $err == *':3:8: error [SB5067] `g` leaves the global `t` tainted via an assignment'* ]]; chk bfb.38
+
+# ── DD#121: adjacency is per binding in a declaration list too (journal 754) ──
+# A list cannot acquire a subject and then grant its attest adjacency past a
+# later binding: each binding advances adjacency (DD#71 rule 4), and only the
+# list's final binding can have the attest that follows. Plain lists already
+# did this; a declaration list was exempt as a whole.
+# bfb.39 a clean declarator after the capture intervenes, and so does a bare
+#        one
+run_sash 'str a=$(- getenv HOME) b=clean
+attest a [[ -n $a ]]
+/bin/echo "$a$b"'
+bfb_clean=$err
+run_sash 'str a=$(- getenv HOME) b
+attest a [[ -n $a ]]
+/bin/echo "$a$b"'
+[[ $rc != 0 && -z $out \
+   && $bfb_clean == *":2:1: error [SB5088] attest of 'a' is not adjacent to the operation that tainted it"* \
+   && $err == *":2:1: error [SB5088] attest of 'a' is not adjacent to the operation that tainted it"* ]]; chk bfb.39
+# bfb.40 two captures in one declaration cannot be attested in turn after it;
+#        only the second attest was reported
+run_sash 'str a=$(- getenv HOME) b=$(- getenv PATH)
+attest a [[ -n $a ]]
+attest b [[ -n $b ]]
+/bin/echo "$a$b"'
+[[ $rc != 0 && -z $out \
+   && $err == *":2:1: error [SB5088] attest of 'a' is not adjacent to the operation that tainted it"* \
+   && $err == *":3:1: error [SB5088] attest of 'b' is not adjacent to the operation that tainted it"* ]]; chk bfb.40
+# bfb.41 the final binding keeps its adjacency, so attesting it first leaves
+#        only the earlier subject reported, in a declaration and a plain list
+run_sash 'str a=$(- getenv HOME) b=$(- getenv PATH)
+attest b [[ -n $b ]]
+attest a [[ -n $a ]]
+/bin/echo "$a$b"'
+bfb_decl=$err
+run_sash 'str a="" b=""
+a=$(- getenv HOME) b=$(- getenv PATH)
+attest b [[ -n $b ]]
+attest a [[ -n $a ]]
+/bin/echo "$a$b"'
+[[ $rc != 0 && -z $out \
+   && $bfb_decl == *":3:1: error [SB5088] attest of 'a' is not adjacent"* \
+   && $bfb_decl != *"attest of 'b'"* \
+   && $err == *":4:1: error [SB5088] attest of 'a' is not adjacent"* \
+   && $err != *"attest of 'b'"* ]]; chk bfb.41
+# bfb.42 (positive) a capture as the final binding after a clean prefix, a
+#        lone capture, a `:!` read past a later binding, and a clean capture
+#        that needs no attest
+run_sash 'str b=clean a=$(- getenv HOME); attest a [[ -n $a ]]
+int n=1 m=2
+str c=$(- getenv HOME); attest c [[ -n $c ]]
+str d=x e=$(- getenv HOME)
+if [[ -n $a && -n $c && -n ${e:!} ]] { /bin/echo "ok $b$n$m$d" }'
+bfb_out=$out bfb_rc=$rc bfb_rerr=$rerr
+run_sash 'fn f { echo clean }
+str a=$(f) b=x
+/bin/echo "$a$b"'
+[[ $bfb_rc = 0 && $bfb_out = "ok clean12x" && -z $bfb_rerr \
+   && $rc = 0 && $out = cleanx && -z $rerr ]]; chk bfb.42
 
 # ── DD#91: the `:!` taint-override MODIFIER (orthogonal to the dispositions) ──
 # A forced read — use a tainted value without an attest predicate

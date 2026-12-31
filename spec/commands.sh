@@ -854,11 +854,12 @@ run_sash 'x=1 2>fdout
 echo $x'
 [[ $rc != 0 && $err == *SB4046* ]]; chk fd.10
 
-# fd.11 …and a SPACED one is not a redirect at all, so `2` reads as the
-# command it is — which is bash's reading too (`2: command not found`)
+# fd.11 …and a SPACED one is not a redirect at all: `2` begins a statement
+# of its own, which needs a separator after the binding (SB4085, DD#71)
 run_sash 'x=1 2 >fdout
 echo $x'
-[[ $rc != 0 && $err == *SB5011* ]]; chk fd.11
+[[ $rc != 0 && $err == *SB4085* && $err == *'`2` starts one here'* \
+   && $err != *SB4046* ]]; chk fd.11
 
 rm -f fdout
 

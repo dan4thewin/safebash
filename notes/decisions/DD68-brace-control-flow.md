@@ -79,14 +79,18 @@ AST form or backend behavior is needed. `q-clause-on-next-line` is complete;
 journal 601 records the decision, and journal 682 records implementation,
 diagnostic/spec migration and independent boundary reversions.
 
-**Statement boundaries (DG, 2026-11-09; implementation pending):**
+**Statement boundaries (DG, 2026-11-09; ~~implementation pending~~
+implemented, journal 754):**
 the closing `}` of a completed construct, or its `fi`/`done`, needs
 no additional semicolon before the next statement. `else`/`elif` still
 belong to their `if`; this is not a rule that every `}` token ends a
 statement. An enclosing closer also ends its body's final statement
 without a semicolon. DD71 defines the whole-statement/value distinction
-and the separator required after a binding list; enforcement belongs
-to `q-statement-form-residuals`. Only otherwise legal constructs qualify,
+and the separator required after a binding list; ~~enforcement belongs
+to `q-statement-form-residuals`~~ SB4085 (binding list form refused)
+enforces it. errors.sh 71.24 pins a completed brace body, a function
+definition and a mutating `(( ))` each ending its statement without a
+separator. Only otherwise legal constructs qualify,
 not the retired standalone command groups.
 
 **Conditional-block shorthand (DG, 2026-11-09; implemented, journal 749):**

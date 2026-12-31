@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=888
+plan=903
 echo "1..$plan" >&3
 
 set +e
@@ -651,6 +651,141 @@ run_sash 'while int n=1 { break }'
 run_sash 'if /bin/false { echo a } elif str s=$(/bin/echo 1) { echo "$s" }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:31: error [SB4025] a declaration captures a value, but a capture-condition needs a status or boolean'* ]]; chk 71.8
+
+# ── 71.10-71.24: a binding list ends at `;`, a newline or a closer (DD#71) ──
+# q-statement-form-residuals (journal 754). DD#71 rule 3: one binding or
+# several, plain or declared, needs `;` or a newline before a following
+# statement — SB4085 (binding needs a separator). DD#71 had let `a=foo bar`
+# split after the binding; DG retired that (journal 599). Rule 4: a
+# whole-statement closer (`}`, `fi`, EOF) supplies the boundary, but a value's
+# own closing quote, expansion or initializer does not.
+sb4085_env='; unlike bash, a binding is not the environment of a command after it — for an external command'\''s environment, write `/usr/bin/env NAME=VALUE CMD` (DD#53)'
+# 71.10 d3: one binding before a command ran the command, then bound `s`
+run_sash 's=x /bin/echo hi
+echo "$s"'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:5: error [SB4085] a binding needs `;` or a newline before the next statement — `/bin/echo` starts one here (DD#71)'"$sb4085_env"* ]]; chk 71.10
+# 71.11 several bindings need the same separator; the column is the command's
+run_sash 'a=one b=two /bin/echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:13: error [SB4085] a binding needs `;` or a newline before the next statement — `/bin/echo` starts one here (DD#71)'"$sb4085_env"* ]]; chk 71.11
+# 71.12 (positive) the separated twins bind in source order, each value
+#       evaluated after the binding before it is written
+run_sash 'p=1 q=$p; str u=x v=$u
+int n=1 m=$((n+1))
+s=x; /bin/echo "$p$q $u$v $n$m $s"'
+[[ $rc = 0 && $out = "11 xx 12 x" && -z $rerr ]]; chk 71.12
+# 71.13 a value's own closer is not a boundary: a closing quote, `$((…))`
+#       and `$(…)` each leave the list open
+run_sash 'a="x" /bin/echo hi'
+bl_quote=$err
+run_sash 'a=$((1+2)) /bin/echo hi'
+bl_arith=$err
+run_sash 'fn f { echo x }
+a=$(f) /bin/echo hi'
+[[ $rc != 0 && -z $out \
+   && $bl_quote == *':1:7: error [SB4085] a binding needs `;` or a newline before the next statement — `/bin/echo` starts one here (DD#71)'"$sb4085_env"* \
+   && $bl_arith == *':1:12: error [SB4085] a binding needs `;` or a newline before the next statement — `/bin/echo` starts one here (DD#71)'"$sb4085_env"* \
+   && $err == *':2:8: error [SB4085] a binding needs `;` or a newline before the next statement — `/bin/echo` starts one here (DD#71)'"$sb4085_env"* ]]; chk 71.13
+# 71.14 a keyword, test, declaration or `((` after a binding starts a
+#       statement too; none is a command, so the environment advice is absent
+run_sash 'a=1 if /bin/true { echo "$a" }'
+bl_if=$err
+run_sash 'a=1 [[ -n $a ]] && echo y'
+bl_test=$err
+run_sash 'a=1 str b=2'
+bl_decl=$err
+run_sash 'a=1 (( a++ ))'
+bl_arith=$err
+run_sash 'fn f { a=1 return }'
+[[ $rc != 0 && -z $out \
+   && $bl_if == *':1:5: error [SB4085] a binding needs `;` or a newline before the next statement — `if` starts one here (DD#71)'* \
+   && $bl_test == *':1:5: error [SB4085] a binding needs `;` or a newline before the next statement — `[[` starts one here (DD#71)'* \
+   && $bl_decl == *':1:5: error [SB4085] a binding needs `;` or a newline before the next statement — `str` starts one here (DD#71)'* \
+   && $bl_arith == *':1:5: error [SB4085] a binding needs `;` or a newline before the next statement — `((` starts one here (DD#71)'* \
+   && $err == *':1:12: error [SB4085] a binding needs `;` or a newline before the next statement — `return` starts one here (DD#71)'* \
+   && "$bl_if$bl_test$bl_decl$bl_arith$err" != *'unlike bash'* ]]; chk 71.14
+# 71.15 `a= x` has an empty value, so `x` starts a statement; the diagnostic
+#       says so, which is what bash's `IFS= read line` means to a reader
+run_sash 'a= x'
+bl_empty=$err
+run_sash 'IFS= read line'
+[[ $rc != 0 && -z $out \
+   && $bl_empty == *':1:4: error [SB4085] a binding needs `;` or a newline before the next statement — `x` starts one here, because `a=` with a space after it has an empty value (DD#71)'"$sb4085_env"* \
+   && $err == *':1:6: error [SB4085] a binding needs `;` or a newline before the next statement — `read` starts one here, because `IFS=` with a space after it has an empty value (DD#71)'"$sb4085_env"* ]]; chk 71.15
+# 71.16 (positive) an empty value glued to its `=` binds "" and a later
+#       binding still follows it, in a plain list and in a declaration
+run_sash 'a= b=1
+str c= d=2
+echo "[$a][$b][$c][$d]"'
+[[ $rc = 0 && $out = "[][1][][2]" && -z $rerr ]]; chk 71.16
+# 71.17 a `(` after an empty value cannot begin a collection literal
+run_sash 'a= (x y)'
+bl_paren=$err
+run_sash 'array a= (x y)'
+[[ $rc != 0 && -z $out \
+   && $bl_paren == *':1:4: error [SB4085] `a=` with a space after it has an empty value, so this `(` cannot begin one — a collection literal touches the operator: `a=(…)` (DD#71)'* \
+   && $err == *':1:10: error [SB4085] `a=` with a space after it has an empty value, so this `(` cannot begin one — a collection literal touches the operator: `a=(…)` (DD#71)'* ]]; chk 71.17
+# 71.18 (positive) an enclosing closer ends an empty value's statement; each
+#       was SB4014 (bad syntax), reading the closer as the value
+run_sash 'str a=x
+if /bin/true { a= }
+fn f { str b= ; /bin/echo "[$b]" }
+f
+fn g { a=y; a= }
+g
+if /bin/true; then a= fi
+/bin/echo "[$a]"'
+[[ $rc = 0 && $out = $'[]\n[]' && -z $rerr ]]; chk 71.18
+# 71.19 a list of bindings is not an operand of `&&`/`||`; the column is the
+#       second binding, which the diagnostic names
+run_sash '/bin/true && a=1 b=2'
+bl_and=$err
+run_sash '/bin/false || str c=1 d=2'
+bl_or=$err
+run_sash '/bin/true && str c=1
+/bin/echo "$c"'
+[[ $rc = 0 && $out = 1 && -z $rerr \
+   && $bl_and == *':1:18: error [SB4085] a list of bindings can'\''t be an operand of `&&` (DD#71) — write `cmd && { …; … }` to make each binding conditional, or bind `b` in a statement of its own to bind it regardless'* \
+   && $bl_or == *':1:23: error [SB4085] a list of bindings can'\''t be an operand of `||` (DD#71) — write `cmd || { …; … }` to make each binding conditional, or bind `d` in a statement of its own to bind it regardless'* ]]; chk 71.19
+# 71.20 a declaration reads later words as names; a word that cannot be one
+#       ends it and is SB4085, where it was SB4014 at the declaration
+run_sash 'str a=1 "$a"'
+bl_quoted=$err
+run_sash 'str a=1 if /bin/true { echo hi }'
+bl_kw=$err
+run_sash 'str a=1 $b'
+[[ $rc != 0 && -z $out \
+   && $bl_quoted == *':1:9: error [SB4085] a declaration'\''s names run to `;` or a newline, and `"$a"` cannot be one — end the declaration with `;` or a newline before the next statement (DD#71)'* \
+   && $bl_kw == *':1:9: error [SB4085] a declaration'\''s names run to `;` or a newline, and `if` cannot be one — end the declaration with `;` or a newline before the next statement (DD#71)'* \
+   && $err == *':1:9: error [SB4085] a declaration'\''s names run to `;` or a newline, and `$b` cannot be one — end the declaration with `;` or a newline before the next statement (DD#71)'* ]]; chk 71.20
+# 71.21 a word that could be a name is one, so a path is an invalid name
+#       (SB4014), and the diagnostic says why it was read as one
+run_sash 'int n=1 /bin/echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:9: error [SB4014] invalid name `/bin/echo`; use [A-Za-z_][A-Za-z0-9_]* (ASCII letters, digits and `_`, not starting with a digit); a declaration reads each later word as a name until `;` or a newline — end it before a command that follows it'* ]]; chk 71.21
+# 71.22 a later declarator named after a builtin is SB5092 (name shadows
+#       builtin) with the same advice; a glued one keeps the plain message
+run_sash 'int n=1 m=2 echo hi'
+bl_bare=$err
+run_sash 'int n=1 echo=2'
+[[ $rc != 0 && -z $out \
+   && $bl_bare == *':1:1: error [SB5092] `echo` is a name the compiler already understands, so it cannot also be a variable (DD#125).'*'Rename the variable; a declaration reads each later word as a name until `;` or a newline — end it before a command that follows it'* \
+   && $err == *':1:1: error [SB5092] `echo` is a name the compiler already understands, so it cannot also be a variable (DD#125).'*'Rename the variable'* \
+   && $err != *'a declaration reads each later word'* ]]; chk 71.22
+# 71.23 ... and one named after a function is SB4019 (name collision), with it
+run_sash 'fn g { echo g }
+str a=1 g
+g'
+[[ $rc != 0 && -z $out \
+   && $err == *":2:1: error [SB4019] variable 'g' collides with function 'g' — rename one; a declaration reads each later word as a name until \`;\` or a newline — end it before a command that follows it"* ]]; chk 71.23
+# 71.24 (positive) a completed brace body, a function definition and a
+#       mutating `(( ))` end their statements without a separator
+run_sash 'if /bin/true { echo yes } echo done
+fn f { echo in } f
+int x=0
+(( x=1 )) /bin/echo "x=$x"'
+[[ $rc = 0 && $out = $'yes\ndone\nin\nx=1' && -z $rerr ]]; chk 71.24
 
 # ── DD#70 (A)/(B) error-model contract ───────────────────────────────
 # (B) must-consume booleans: `match` (regex.sh 63.1c-2f) and a bare
@@ -3050,12 +3185,12 @@ run_sash '- if /bin/true { : } 2>/dev/null'
    && $err == *':1:3: error [SB4021] a redirect on a compound command'* ]]; chk csfx.17
 
 # csfx.19 (control) a digit word with a blank before the operator is not an
-#         fd tag, so it is not the compound's redirect. What a word after
-#         `}` starts is q-statement-form-residuals; this pins only that the
-#         first diagnostic is at the `2`, not on the compound.
+#         fd tag, so it is not the compound's redirect. A whole-statement
+#         closer supplies the boundary (DD#71 rule 4), so the `2` starts a
+#         command of its own and is a command name nothing resolves.
 run_sash 'if /bin/true { /bin/echo hi } 2 >/dev/null'
 [[ $rc != 0 && -z $out && $err != *SB4021* \
-   && $err == *':1:31: error ['* ]]; chk csfx.19
+   && $err == *':1:31: error [SB5011]'* ]]; chk csfx.19
 
 # csfx.20 csfx.10 without the fd tag, `! if … >f` (with a group, the same
 #         parser ICE before journal 537): the `!` wrapper hid the compound

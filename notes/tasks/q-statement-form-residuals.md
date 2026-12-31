@@ -1,5 +1,6 @@
 title: "Enforce statement boundaries, uniform binding lists and local capture/attest pairs"
-status: open
+status: done
+outcome: pushed
 priority: P4
 kind: compiler
 component: [sash]
@@ -298,3 +299,38 @@ binding as SB5050 (dead variable); for `LC_ALL` the note already suggests
 is also read elsewhere, as in d3. The coercion lived in the lowerer that
 the parser migration deleted (per-command-env-vars). Restoring it as
 `/usr/bin/env FOO=bar …` is part of preserving DD53's conversion here.
+
+## Resolution, 2026-12-31
+
+Landed as journal 754 records, in native and C.
+
+- **SB4085** (binding needs a separator) refuses a statement begun straight
+  after one or more bindings, plain or declared, with no `;` or newline.
+  Before a command its advice names `/usr/bin/env NAME=VALUE CMD` (DD53).
+- **Visible boundaries** still need no separator: a completed brace body, a
+  function definition, a mutating `(( ))`, an enclosing closer or EOF
+  (71.24). A value's closer is not one (71.13).
+- **An empty value** ends at the space after `=`, so `a= x` is SB4085 with
+  that reason, and `a= x=2` binds both names.
+- **A list of bindings** is refused as an `&&`/`||` operand, at its second
+  binding.
+- **A declaration** reads every later plain word as a name. A refused later
+  name (SB4014, SB5092, SB4019) carries advice to end the declaration first.
+- **Adjacency** is per binding in declarations as in plain lists
+  (bfb.39-42).
+- **Each declarator of a list** lowers in its own origin, so a signal window
+  covers one acquisition/attest pair (sigguard.17-19). That fixed a
+  pre-existing DD128 defect: a signal during an earlier declarator's
+  acquisition was held until a later one's attest.
+- **The converter** restores DD53's coercion. Entries `/usr/bin/env` cannot
+  carry get a MANUAL note, and a newline after two or more bindings ends
+  their line despite tree-sitter-bash 0.25.
+
+The gate passed with the predicted 49 new ids and no flips or retirements
+(rows 9059831-9075760). The commit hook's complexity gate then refused four
+functions this change modified; each was split without a change of
+behaviour, and a second gate passed with no new ids, flips or retirements
+(rows 9075761-9091690). The base binary failed 22 of the 27 new ids. The
+other five are preservation positives: 71.12, 71.24, bfb.41, bfb.42 and
+sigguard.19. Reversion stubs A-J each turned their guard's specs red.
+Journal 754 has the census, the controls and the filed follow-ups.

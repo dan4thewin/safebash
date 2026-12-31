@@ -36,4 +36,5 @@ Out of scope: `return { … }`, `return 1 { … }`, `break { … }` and
 `exit { … }` parse as the transfer followed by a separate group on the same
 line, so the group silently never runs (`q-statement-form-residuals` rt1/rt2).
 `retire-command-groups` owns that refusal, and the statement-boundary rule
-belongs to `q-statement-form-residuals`.
+~~belongs to `q-statement-form-residuals`~~ is implemented by
+`q-statement-form-residuals` (journal 754).

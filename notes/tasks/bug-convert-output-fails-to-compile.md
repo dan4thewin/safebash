@@ -104,6 +104,9 @@ sash function's arity comes from the arguments it reads.
 | ev5 | `PATH=/usr/local/bin:$PATH` / `echo "$PATH"` | both reads take the hoist into `path`, giving `PATH=/usr/local/bin:$path` | SB5050, the same for `PATH` |
 | aq1 | `x=2` / `echo $(( "$x" + 1 ))` | `echo $(( "${x:?x is not an integer}" + 1 ))` | SB4035 "invalid numeric literal '"'" |
 | bh | `x=$(( 16#1f ))` | unchanged; `${a[16#1]}` becomes `${a[$(( 16#1 ))]}` | SB4035 "invalid numeric literal '#' — use 0x/0o/0b prefixes; leading-zero octal and base#digits are not supported" |
+| at1 | `f() { local a=$(uname -s); echo "$a"; }; f` | `f() { a=$(uname -s); echo "$a"; }; f`, then `attest a …` on the next line, outside the body | SB5020 "tainted variable $a used without attest", then SB5031 at the attest |
+| ac1 | `echo "$(whoami)"`; `printenv $(whoami)` | unchanged; only a `$N` read is hoisted (`positional_hoist`) | SB5020 "tainted command substitution used without attest" |
+| ac2 | `FOO=$(whoami) printenv FOO` | `/usr/bin/env FOO=$(whoami) printenv FOO` (journal 754), ac1's case as an `env` operand | SB5020, the same; before journal 754, `attest FOO …` on the next line and SB5088 there |
 
 m9 was the one that is more than a missing conversion. The extra statement
 repeated the capture, with its `$?` unconverted. It was loud only because
@@ -136,6 +139,11 @@ parameter-modifier MANUAL instead, whose reason is true. Bash removes aq1's
 quotes inside arithmetic, and sash reads the `"` as a numeric literal;
 `(( "$x" > 1 ))` fails the same way. bh is bash's `base#digits` literal,
 also from the recheck with the same output on `b833e429`.
+
+at1 is from journal 754, with the same output on `3b08f937`. The attest goes
+after the source row of the capture's statement, as f25's arithmetic copy goes
+before it, so in a one-line function it lands outside the body. With the body
+on lines of its own, the attest stays inside it.
 
 **Collections and fills.** Found by
 [journal 698](../journal/698-sb5055-in-every-scope.md); `f.txt` holds two

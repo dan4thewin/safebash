@@ -448,7 +448,10 @@ nullable `attest` diagnostic span, boolean `for_binding` and `nonempty_test`,
 nullable `body`, and nullable `result_context`. `body` is `{source}`, the
 function body being lowered. Context is `statement`, `condition`,
 `logical_guard`, `negation` or `return`. Origin IDs identify lowering
-occurrences; multiple occurrences can share a source node. Missing context
+occurrences; multiple occurrences can share a source node. In a declaration
+with several declarators, each declarator has its own origin. That origin is
+a child of the statement's, and its source is the declarator's target. A lone
+declarator shares the statement's origin. Missing context
 is not statement context.
 
 A native variable reference is `{name, version, type}`. Its `type` is native

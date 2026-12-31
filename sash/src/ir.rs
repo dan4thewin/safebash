@@ -1899,6 +1899,16 @@ impl DeclAssignment {
             value: v.clone(),
         })
     }
+
+    /// Where this declarator begins, or `statement` when it has no exact
+    /// source of its own. A list's declarators are separate acquisitions, so
+    /// lowering origins and adjacency sites both locate one here.
+    pub fn start(&self, statement: Span) -> Span {
+        match self.source.origin {
+            SourceOrigin::Exact { start, .. } => start,
+            SourceOrigin::Enclosing(_) | SourceOrigin::Generated => statement,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

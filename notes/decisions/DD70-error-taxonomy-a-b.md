@@ -775,8 +775,10 @@ requires rejection under `retire-command-groups`.~~ The source group is now
 SB4082, so csfx.19 carries an `if` (journal 749). DD71's 2026-11-09
 boundary rule allows a following statement after an otherwise legal
 completed construct without another separator; it does not make `2`
-a valid command. `q-statement-form-residuals` owns that non-group
-boundary rule, not preservation of this retired-group fixture.
+a valid command. ~~`q-statement-form-residuals` owns that non-group
+boundary rule, not preservation of this retired-group fixture.~~ With that
+rule implemented (journal 754), csfx.19 pins the `2` as a command of its
+own: SB5011 (unresolved command) at 1:31, never SB4021 on the compound.
 
 At this implementation's landing, SB4023 still did not see through `!`:
 `! { /bin/false } && echo y` printed `y` (bng.22), where `{ /bin/false } &&

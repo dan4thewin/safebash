@@ -5465,6 +5465,12 @@ fn record_terminal_sources(span: Span, taints: &JustTainted, cx: &SlotCx) {
 /// removal unobservable elsewhere — so "the statement above taints it" is the
 /// whole test, whatever shape that statement has. `h=$(getenv X) || h=DEF` is
 /// one statement and does taint `h`.
+///
+/// Adjacency is per binding, not per list (DD#71 rule 3). A plain binding
+/// list is already one statement per binding; a declaration's declarators
+/// share one, so only its last is measured. In `str a=$(argv 1) b=x` the
+/// binding of `b` intervenes, exactly as in `a=$(argv 1) b=x`, and a
+/// following `attest a` is not adjacent.
 fn stmt_taints(stmt: &Statement, cx: &SlotCx) -> JustTainted {
     let scratch = BodyCx::default();
     let probe_cx = SlotCx {
@@ -5476,14 +5482,25 @@ fn stmt_taints(stmt: &Statement, cx: &SlotCx) -> JustTainted {
     };
     let mut probe = Tainted::default();
     let mut discard = Vec::new();
-    taint_stmt(
-        stmt,
-        &mut probe,
-        &JustTainted::new(),
-        &probe_cx,
-        &mut discard,
-    );
-    JustTainted::from_source(probe.names, stmt.span)
+    match &stmt.kind {
+        StmtKind::Declaration(d) if d.assignments.len() > 1 => {
+            let last = &d.assignments[d.assignments.len() - 1];
+            taint_declared_binding(last, stmt.span, &mut probe, &probe_cx, &mut discard);
+            // The site is the declarator's own lowering origin, so signal
+            // planning does not defer across the earlier declarators.
+            JustTainted::from_source(probe.names, last.start(stmt.span))
+        }
+        _ => {
+            taint_stmt(
+                stmt,
+                &mut probe,
+                &JustTainted::new(),
+                &probe_cx,
+                &mut discard,
+            );
+            JustTainted::from_source(probe.names, stmt.span)
+        }
+    }
 }
 
 /// Walk a block of statements in order, threading DD#121's adjacency set.
@@ -15159,16 +15176,13 @@ impl NameGuard<'_> {
         let span = stmt.span;
         match (&stmt.kind, self.scope) {
             (StmtKind::Assignment(a), ReservedScope::Bindings) => {
-                self.flag(&a.name, "variable", span, diags)
+                self.flag(&a.name, "variable", "", span, diags)
             }
-            // `int a=1, b=2` binds both.
             (StmtKind::Declaration(d), ReservedScope::Bindings) => {
-                for a in &d.assignments {
-                    self.flag(&a.name, "variable", span, diags);
-                }
+                self.check_declaration(d, span, diags)
             }
             (StmtKind::For(f), ReservedScope::Bindings) => {
-                self.flag(&f.variable, "`for` variable", span, diags)
+                self.flag(&f.variable, "`for` variable", "", span, diags)
             }
             // The definition is what the other binders are compared against;
             // a second definition of the same name is SB5109's. Its named
@@ -15184,10 +15198,20 @@ impl NameGuard<'_> {
         }
     }
 
+    /// `int a=1 b=2` binds both. A later bare declarator may be the head of
+    /// a command the author meant to follow the declaration.
+    fn check_declaration(&self, d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
+        for (i, a) in d.assignments.iter().enumerate() {
+            let later_bare = i > 0 && a.value.is_none();
+            let advice = later_bare.then_some(crate::parse::LATER_DECLARATOR_ADVICE);
+            self.flag(&a.name, "variable", advice.unwrap_or(""), span, diags);
+        }
+    }
+
     fn check_function(&self, f: &Function, span: Span, diags: &mut Vec<Diagnostic>) {
-        flag_reserved(&f.name, "function", span, diags);
+        flag_reserved(&f.name, "function", "", span, diags);
         for p in &f.params {
-            self.flag(&p.name, "parameter", p.span, diags);
+            self.flag(&p.name, "parameter", "", p.span, diags);
         }
     }
 
@@ -15209,21 +15233,22 @@ impl NameGuard<'_> {
         );
         targets.sort();
         for (name, what) in targets {
-            self.flag(&name, what, span, diags);
+            self.flag(&name, what, "", span, diags);
         }
     }
 
     /// SB5092 for a reserved name, else SB4019 for a function's. `what` names
-    /// the binding form so the message says which one to rename.
-    fn flag(&self, name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+    /// the binding form so the message says which one to rename; `advice`
+    /// is appended to either.
+    fn flag(&self, name: &str, what: &str, advice: &str, span: Span, diags: &mut Vec<Diagnostic>) {
         let name = self.names.original(name);
         if crate::resolve::is_reserved_name(name) {
-            flag_reserved(name, what, span, diags);
+            flag_reserved(name, what, advice, span, diags);
         } else if self.functions.contains(name) {
             diags.push(Diagnostic::error_span(
                 span,
                 "SB4019",
-                format!("{what} '{name}' collides with function '{name}' — rename one"),
+                format!("{what} '{name}' collides with function '{name}' — rename one{advice}"),
             ));
         }
     }
@@ -15243,8 +15268,8 @@ fn attest_predicate_binders(c: &Command) -> Vec<&str> {
 }
 
 /// Push SB5092 when `name` is the compiler's. `what` names the binding form
-/// so the message says which one to rename.
-fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+/// so the message says which one to rename; `advice` is appended.
+fn flag_reserved(name: &str, what: &str, advice: &str, span: Span, diags: &mut Vec<Diagnostic>) {
     if !crate::resolve::is_reserved_name(name) {
         return;
     }
@@ -15256,7 +15281,7 @@ fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>
              also be a {what} (DD#125). sash resolves a bare name differently in \
              an arithmetic sexpr, a `$( )` word, and a bare arithmetic operand, \
              so a user binding that shadows one would mean two different things \
-             in one program. Rename the {what}"
+             in one program. Rename the {what}{advice}"
         ),
     ));
 }

@@ -46,8 +46,9 @@ status: accepted
     regex proofs to their success arm, permitting unresolved fall-through
     with forced data reads only (DD132).
 11. Defer signal dispatch into EXIT across legal acquisition/resolution pairs,
-    including call and reader boundaries. Do not defer signal receipt,
-    ordinary failure, explicit termination or fatal faults.
+    including call and reader boundaries. Each binding of a list is its own
+    pair, so the deferral never spans the batch. Do not defer signal
+    receipt, ordinary failure, explicit termination or fatal faults.
 
 ---
 
@@ -463,9 +464,25 @@ unit (DG, 2026-11-09). DD121 measures each plain or declared binding
 separately: a later binding intervenes, and a sequence of later attests
 cannot resolve the list as a batch. Signal planning must preserve each
 legal acquisition/resolution pair rather than extending permission or
-deferring dispatch across such a batch. The grammar/adjacency work is
-pending in `q-statement-form-residuals`; existing handler ownership,
+deferring dispatch across such a batch. ~~The grammar/adjacency work is
+pending in `q-statement-form-residuals`;~~ Journal 754 implements the
+grammar and adjacency; existing handler ownership,
 failed-attest replacement and `:!` contracts are unchanged.
+
+Journal 754 also fixed a planning defect behind this rule. A declaration
+list had one lowering origin. The window for an attest of a later
+declarator therefore began at the statement's start, or at an earlier
+declarator's inlined function body, whose entry carries the call's
+statement span. In `str w=$(…) v=$(…)`, a signal raised while `w` was
+acquired was held until `v`'s attest resolved. Now each declarator of a
+list has its own lowering origin, and its adjacency site is that
+declarator's start, so the window begins at the attested declarator. A
+signal during `w`'s acquisition is dispatched promptly. One during `v`'s
+own acquisition is still held through its attest (terminal.sh
+sigguard.17-sigguard.19). The planner gives a pair that matches no start
+no window. The signal-entry check runs on the prepared plan, so such a
+mismatch can refuse an EXIT read (SB5020, tainted use without attest) but
+never admit one.
 
 `:!` authorizes a particular read; it does not clear the source binding.
 It does dispose of the binding's acquisition for rule 9, so `v=${v:!}`

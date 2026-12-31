@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=433
+plan=438
 echo "1..$plan" >&3
 
 set +e
@@ -3488,6 +3488,82 @@ converted=$out
 SASH_MODE=native run_sash "$converted"
 [[ $converted == *'(( (c = a - 5) != 0 ))'* && $rc != 0 \
    && $err == *'error [SB5007] mutation of c not allowed in condition'* ]]; chk cv751.11
+
+# ── DD#53: a binding prefix becomes `/usr/bin/env` (journal 754) ──
+# sash has no per-command environment: a binding before a command is a
+# statement of its own (DD#71). The converter keeps bash's meaning by giving
+# an external command its prefix through `/usr/bin/env`.
+# 57.264 the coercion round-trips: several entries, an empty value, a pipeline
+#        stage, a redirect before the entries, a herestring stage, and a
+#        prefix inside a capture, which keeps the capture's own attest
+cv751_roundtrip 'FOO=bar printenv FOO
+X=1 Y=2 printenv Y
+E= printenv E
+printf "b\na\n" | LC_ALL=C sort | head -1
+2>/dev/null FOO=2 printenv FOO
+FOO=3 cat <<< "hello"
+v=$(LC_ALL=C uname -s)
+echo "v=$v"' $'bar\n2\n\na\n2\nhello\nv=Linux' \
+    $'/usr/bin/env FOO=bar printenv FOO\n/usr/bin/env X=1 Y=2 printenv Y\n/usr/bin/env E= printenv E\n' \
+    '| /usr/bin/env LC_ALL=C sort |' \
+    '/usr/bin/env 2>/dev/null FOO=2 printenv FOO' \
+    'echo "hello" | /usr/bin/env FOO=3 cat' \
+    $'v=$(/usr/bin/env LC_ALL=C uname -s)\nattest v [[ $v =~ ^[a-zA-Z]+$ ]]  # auto: kernel name'; chk 57.264
+
+# 57.265 a prefix `/usr/bin/env` cannot carry gets a MANUAL note naming why,
+#        and the line is left as it was: a function, a bash builtin, a
+#        computed command, an append, an array literal and a subscript
+run_convert 'f() { echo "$FOO"; }
+FOO=1 f
+FOO=2 cd /
+cmd=printenv
+FOO=3 $cmd FOO
+FOO+=x printenv FOO
+A=(1 2) printenv A
+B[1]=z printenv B'
+[[ $rc = 0 && -z $err \
+   && $out == *'# MANUAL: `FOO=… f` gives function `f` a temporary environment — sash has no per-call environment (DD#53)'*$'\nFOO=1 f\n'* \
+   && $out == *'# MANUAL: `FOO=… cd` gives the bash builtin `cd` a temporary environment'*$'\nFOO=2 cd /\n'* \
+   && $out == *'# MANUAL: `FOO=… $cmd` gives a computed command a temporary environment'*$'\nFOO=3 $cmd FOO\n'* \
+   && $out == *'# MANUAL: `FOO+=x` is not a plain NAME=VALUE entry, so it has no `/usr/bin/env` spelling (DD#53)'*$'\nFOO+=x printenv FOO\n'* \
+   && $out == *'# MANUAL: `A=(1 2)` is not a plain NAME=VALUE entry'* \
+   && $out == *'# MANUAL: `B[1]=z` is not a plain NAME=VALUE entry'*$'\nB[1]=z printenv B'* \
+   && $out != '/usr/bin/env'* && $out != *$'\n/usr/bin/env'* ]]; chk 57.265
+
+# 57.266 an entry is not a binding, so a capture in one gets no attest hint;
+#        a binding's capture keeps its own
+run_convert 'FOO=$(whoami) printenv FOO
+x=$(whoami)
+echo "$x"'
+[[ $rc = 0 && -z $err \
+   && $out == *$'/usr/bin/env FOO=$(whoami) printenv FOO\nx=$(whoami)\nattest x [['* \
+   && $out != *'attest FOO'* ]]; chk 57.266
+
+# 57.267 a line of bindings ends at its newline. tree-sitter-bash reads two
+#        or more bindings and a newline as the next command's environment;
+#        that converted `e=5 f=6` and `let x=1` into one `(( ))`
+cv751_roundtrip 'a=1 b=2
+echo "$a$b"
+c=3 d=4
+FOO=bar printenv FOO
+e=5 f=6
+let x=1
+echo "$x$c$d$e$f"' $'12\nbar\n13456' \
+    $'a=1 b=2\necho "$a$b"\nc=3 d=4\n/usr/bin/env FOO=bar printenv FOO\ne=5 f=6\n(( x=1 ))\n'; chk 57.267
+
+# 57.268 (DD#121) only a list's last binding can be attested, so a capture
+#        before another binding gets a MANUAL note instead of an attest that
+#        cannot compile; as the last binding it keeps its attest
+run_convert 'a=$(uname -s) b=clean
+echo "$a$b"'
+cv_mid=$out cv_mid_rc=$rc cv_mid_err=$err
+run_convert 'b=clean a=$(uname -s)
+echo "$a$b"'
+[[ $cv_mid_rc = 0 && -z $cv_mid_err \
+   && $cv_mid == *$'# MANUAL: `a=…` is not the last binding of its list, so no attest can follow it (DD#121) — end the list after it and attest `a` there\na=$(uname -s) b=clean\n'* \
+   && $rc = 0 && -z $err \
+   && $out == *$'b=clean a=$(uname -s)\nattest a [['* \
+   && $out != *'not the last binding'* ]]; chk 57.268
 
 set -e
 tally

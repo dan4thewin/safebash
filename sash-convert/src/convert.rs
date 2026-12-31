@@ -5,11 +5,13 @@
 /// sash-native source.
 use crate::known_externals;
 use crate::ScFinding;
+use environment::Prefix;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 mod arith_conditions;
 mod cases;
+mod environment;
 mod modifiers;
 
 /// A source-level patch: insert or replace text.
@@ -71,7 +73,12 @@ impl Patch {
     }
 }
 
-fn parse_conversion_source(source: &str) -> (std::borrow::Cow<'_, str>, tree_sitter::Tree) {
+/// The source to convert and its tree, plus where a `;` went in to separate
+/// statements stock tree-sitter-bash ran together (see [`merged_statement_ends`]).
+/// [`convert`] deletes each `;` again, so the output keeps the input's spelling.
+fn parse_conversion_source(
+    source: &str,
+) -> (std::borrow::Cow<'_, str>, tree_sitter::Tree, Vec<usize>) {
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_bash::LANGUAGE.into())
@@ -80,6 +87,7 @@ fn parse_conversion_source(source: &str) -> (std::borrow::Cow<'_, str>, tree_sit
     let mut tree = parser
         .parse(source.as_bytes(), None)
         .expect("Failed to parse");
+    let mut separators: Vec<usize> = Vec::new();
     loop {
         let mut tokens = Vec::new();
         collect_bash_tokens(tree.root_node(), &mut tokens);
@@ -88,21 +96,42 @@ fn parse_conversion_source(source: &str) -> (std::borrow::Cow<'_, str>, tree_sit
             .filter_map(|&node| native_escape_collision(node, &source))
             .collect();
         if literals.is_empty() {
-            if !tree.root_node().has_error() {
-                return (source, tree);
-            }
-            let insertions: Vec<_> = tokens
-                .windows(3)
-                .filter_map(|t| implicit_for_separator(t[0], t[1], t[2]))
-                .collect();
-            if insertions.is_empty() {
-                return (source, tree);
-            }
-            for at in insertions.into_iter().rev() {
-                source.to_mut().insert(at, ';');
+            let mut ends = Vec::new();
+            merged_statement_ends(tree.root_node(), source.as_bytes(), &mut ends);
+            if !ends.is_empty() {
+                ends.sort_unstable();
+                ends.dedup();
+                for at in ends.into_iter().rev() {
+                    for separator in separators.iter_mut().filter(|s| **s >= at) {
+                        *separator += 1;
+                    }
+                    source.to_mut().insert(at, ';');
+                    separators.push(at);
+                }
+            } else {
+                if !tree.root_node().has_error() {
+                    return (source, tree, separators);
+                }
+                let insertions: Vec<_> = tokens
+                    .windows(3)
+                    .filter_map(|t| implicit_for_separator(t[0], t[1], t[2]))
+                    .collect();
+                if insertions.is_empty() {
+                    return (source, tree, separators);
+                }
+                for at in insertions.into_iter().rev() {
+                    for separator in separators.iter_mut().filter(|s| **s >= at) {
+                        *separator += 1;
+                    }
+                    source.to_mut().insert(at, ';');
+                }
             }
         } else {
             for patch in literals.into_iter().rev() {
+                let growth = patch.replacement.len() as isize - (patch.end - patch.start) as isize;
+                for separator in separators.iter_mut().filter(|s| **s >= patch.end) {
+                    *separator = separator.saturating_add_signed(growth);
+                }
                 source
                     .to_mut()
                     .replace_range(patch.start..patch.end, &patch.replacement);
@@ -112,6 +141,48 @@ fn parse_conversion_source(source: &str) -> (std::borrow::Cow<'_, str>, tree_sit
             .parse(source.as_bytes(), None)
             .expect("Failed to parse");
     }
+}
+
+/// Where stock tree-sitter-bash 0.25 runs two statements together. Two or
+/// more bindings, then a newline, read as the environment prefix of the
+/// command that follows, even across blank lines and comments, and then a
+/// `[[` or `export` there is only that command's name. Only blanks and line
+/// continuations separate a command's own words, so a newline or a comment
+/// between them ends a statement. Each offset ends the statement before one,
+/// where a `;` makes the grammar see it.
+fn merged_statement_ends(node: Node, source: &[u8], ends: &mut Vec<usize>) {
+    if let Some(name) = node
+        .child_by_field_name("name")
+        .filter(|_| node.kind() == "command")
+    {
+        let mut cursor = node.walk();
+        let words: Vec<Node> = node
+            .children(&mut cursor)
+            .take_while(|c| c.start_byte() < name.start_byte())
+            .filter(|c| c.kind() != "comment")
+            .chain(std::iter::once(name))
+            .collect();
+        for pair in words.windows(2) {
+            let (end, next) = (pair[0].end_byte(), pair[1].start_byte());
+            if end <= next && source[end] != b';' && separates_statements(&source[end..next]) {
+                ends.push(end);
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        merged_statement_ends(child, source, ends);
+    }
+}
+
+/// A comment runs to the end of its line, whatever ends it; any other newline
+/// ends a statement unless a backslash escapes it.
+fn separates_statements(gap: &[u8]) -> bool {
+    gap.contains(&b'#')
+        || gap
+            .iter()
+            .enumerate()
+            .any(|(i, &b)| b == b'\n' && (i == 0 || gap[i - 1] != b'\\'))
 }
 
 // Normalize before walking: stock tree-sitter can misparse bare `$\n` and
@@ -235,11 +306,14 @@ fn implicit_for_separator(head: Node, variable: Node, body: Node) -> Option<usiz
 }
 
 pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> String {
-    let (source, tree) = parse_conversion_source(source);
+    let (source, tree, separators) = parse_conversion_source(source);
     let source = source.as_ref();
 
     let src = source.as_bytes();
-    let mut patches: Vec<Patch> = Vec::new();
+    let mut patches: Vec<Patch> = separators
+        .into_iter()
+        .map(|at| Patch::replace_span(at, at + 1, String::new(), None))
+        .collect();
     let mut prefix_lines: Vec<(usize, String)> = Vec::new(); // (line_number, text)
 
     // After-hints precede before-hints when they share an insertion point.
@@ -254,6 +328,7 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     let mut collections = pass.finish(&mut patches, &mut prefix_lines);
     collections.ints = collect_int_names(tree.root_node(), src);
     collections.int_typed = collect_int_typed(tree.root_node(), src, &collections.ints);
+    collections.functions = environment::function_names(tree.root_node(), src);
     add_sc2086_hints(sc_findings, &mut prefix_lines);
     let guidance = take_prefix_patches(
         tree.root_node(),
@@ -819,8 +894,8 @@ fn convert_unset_command(node: Node, source: &[u8], patches: &mut Vec<Patch>) ->
     false
 }
 
-/// Returns true when the whole node was replaced — the caller must then
-/// not recurse into the children.
+/// Returns true when the whole node was replaced, or its children already
+/// walked — the caller must then not recurse into them.
 fn convert_command(
     node: Node,
     source: &[u8],
@@ -835,6 +910,7 @@ fn convert_command(
     };
     let name = node_text(name_node, source);
     let line = node.start_position().row;
+    let prefix = environment::convert_prefix(node, name_node, source, prefix_lines, collections);
 
     if matches!(name, "true" | "false") {
         add_true_false_hint(node, name, hint_line(node), prefix_lines);
@@ -845,7 +921,7 @@ fn convert_command(
             return convert_noop(node, source, patches, prefix_lines, annotate, collections);
         }
         // Mechanical: let → (( ))
-        "let" => {
+        "let" if prefix != Prefix::Manual => {
             let original = node_text(node, source).to_string();
             let mut exprs = Vec::new();
             let mut sub_prefix = Vec::new();
@@ -925,7 +1001,7 @@ fn convert_command(
         ),
 
         // Mechanical: trap → signal N DISPOSITION
-        "trap" => {
+        "trap" if prefix != Prefix::Manual => {
             let mut cursor = node.walk();
             let args: Vec<Node> = node
                 .children(&mut cursor)
@@ -982,6 +1058,10 @@ fn convert_command(
         }
 
         _ => {}
+    }
+    if prefix == Prefix::Env {
+        environment::delegate(node, source, patches, prefix_lines, annotate, collections);
+        return true;
     }
     false
 }
@@ -3793,6 +3873,9 @@ pub(crate) struct Names {
     /// Every name the converted script may hold as a sash `int` — a
     /// superset of `ints`. See [`collect_int_typed`].
     int_typed: HashSet<String>,
+    /// Every function the script defines, which an environment prefix cannot
+    /// reach through `/usr/bin/env` (DD#53).
+    functions: HashSet<String>,
 }
 
 /// How a construct introduces a collection, which decides where its DD#97
@@ -4233,6 +4316,7 @@ impl<'t> CollectionPass<'t> {
             declaration_hoists,
             ints: HashSet::new(),
             int_typed: HashSet::new(),
+            functions: HashSet::new(),
         }
     }
 
@@ -4580,7 +4664,10 @@ fn contains_arith_assignment(expr: &str) -> bool {
 /// Scan for variable assignments from command substitution and inject attest hints.
 /// Called after the main walk — examines assignment nodes.
 fn inject_attest_hints(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize, String)>) {
-    if node.kind() == "variable_assignment" {
+    // A command's prefix binds no variable to attest: it converts to an
+    // `/usr/bin/env` entry or stays under a MANUAL note (DD#53).
+    let prefix = node.parent().is_some_and(|p| p.kind() == "command");
+    if node.kind() == "variable_assignment" && !prefix {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
 
@@ -4595,7 +4682,25 @@ fn inject_attest_hints(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize,
         });
 
         if let (Some(var), true) = (var_name, has_cmdsub) {
-            let line = after_hint_line(node);
+            // DD#121: an attest must follow its own binding, which only the
+            // last binding of a list can have. The converter does not reorder
+            // the list to manufacture that; it says what to change instead.
+            let list = node
+                .parent()
+                .filter(|p| matches!(p.kind(), "variable_assignments" | "declaration_command"));
+            let line = after_hint_line(list.unwrap_or(node));
+            let later =
+                std::iter::successors(node.next_named_sibling(), |n| n.next_named_sibling())
+                    .any(|n| matches!(n.kind(), "variable_assignment" | "variable_name"));
+            if let (Some(list), true) = (list, later) {
+                prefix_lines.push((
+                    hint_line(list),
+                    format!(
+                        "# MANUAL: `{var}=…` is not the last binding of its list, so no attest \
+                         can follow it (DD#121) — end the list after it and attest `{var}` there"
+                    ),
+                ));
+            }
             // Try to identify the command
             for child in &children {
                 if let Some(cmd_name) = extract_command_name(*child, source) {
@@ -5186,19 +5291,14 @@ fn extract_command_args(node: Node, source: &[u8]) -> Vec<String> {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "command" {
-                let mut args = Vec::new();
-                let mut past_name = false;
+                // The argument field, so neither an environment prefix nor
+                // a here-string reads as an operand.
                 let mut inner = child.walk();
-                for arg in child.children(&mut inner) {
-                    if arg.is_named() {
-                        if !past_name {
-                            past_name = true;
-                            continue; // skip command name
-                        }
-                        args.push(node_text(arg, source).to_string());
-                    }
-                }
-                return args;
+                return child
+                    .children_by_field_name("argument", &mut inner)
+                    .filter(|arg| arg.is_named())
+                    .map(|arg| node_text(arg, source).to_string())
+                    .collect();
             }
         }
     }

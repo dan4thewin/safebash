@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD128/DD136: checked handlers and terminal failures outside attempts.
 . common.sh
-plan=85
+plan=88
 setup terminal
 
 set +e
@@ -157,6 +157,39 @@ if attest v [[ $v == allowed ]] {
 echo unseen
 EXIT { int code=$?; echo "$code:$v" }'
 [[ $rc = 138 && $out = 138:clean && -z $err ]]; chk sigguard.3
+
+# A declaration list's declarators are separate acquisitions (DD#71 rule 3), so
+# the window for `v`'s attest begins at `v`. A signal raised while `w` is being
+# acquired is prompt, whether `w`'s producer is external or an inlined function;
+# one raised inside `v`'s own producer is still held through the attest.
+run_sash '
+signal 10 EXIT
+str w=$(/bin/kill -USR1 $$) v=$(/usr/bin/touch sg17.mark)
+attest v [[ $v == "" ]] || v=clean
+/bin/true
+echo "unseen ${w:!}"
+EXIT { if [[ -e sg17.mark ]] { echo held } else { echo prompt } }'
+[[ $rc = 138 && $out = prompt && -z $err ]]; chk sigguard.17
+
+run_sash '
+fn first { /bin/kill -USR1 $$; echo one }
+signal 10 EXIT
+str w=$(first) v=$(/usr/bin/touch sg18.mark)
+attest v [[ $v == "" ]] || v=clean
+/bin/true
+echo "unseen ${w:!}"
+EXIT { if [[ -e sg18.mark ]] { echo held } else { echo prompt } }'
+[[ $rc = 138 && $out = prompt && -z $err ]]; chk sigguard.18
+
+run_sash '
+fn first { /bin/kill -USR1 $$; echo one }
+signal 10 EXIT
+str w=x v=$(first)
+attest v [[ $v == one ]] || v=clean
+/bin/true
+echo "unseen $w"
+EXIT { echo "v=$v" }'
+[[ $rc = 138 && $out = v=one && -z $err ]]; chk sigguard.19
 
 # EOF skips the body's attest; producer completion is a real signal entry.
 run_sash '

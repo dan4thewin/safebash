@@ -713,6 +713,152 @@ fn postfix_after(next: &Tok) -> Option<Postfix> {
     }
 }
 
+/// Whether the token at the cursor begins a statement of its own, which a
+/// binding list or a declaration may not run into without a separator
+/// (DD#71 rule 3, SB4085). A postfix — a redirect, `2>f`, `|`, `&&`, `||`
+/// or `&` — belongs to the statement before it, whose owners judge it
+/// (SB4046, SB4022, SB4025, SB4024). An enclosing closer ends that
+/// statement (`{ a=1 }`, `then a=1 fi`), and a `{`, a stray keyword or a
+/// retired spelling has its own diagnostic (SB4082, SB4072, SB4029, SB4054,
+/// SB5076).
+///
+/// **Total over `Tok` on purpose — do not add a wildcard.**
+fn begins_statement(scanner: &mut Scanner) -> bool {
+    if postfix_at(scanner).is_some() {
+        return false;
+    }
+    match scanner.peek().token {
+        Tok::If
+        | Tok::While
+        | Tok::Until
+        | Tok::For
+        | Tok::Fn
+        | Tok::Function
+        | Tok::Str
+        | Tok::Int
+        | Tok::Const
+        | Tok::Array
+        | Tok::Map
+        | Tok::Attest
+        | Tok::Exit
+        | Tok::Err
+        | Tok::DblParen
+        | Tok::Bang
+        | Tok::Dash
+        | Tok::DblBracketOpen
+        | Tok::Eq
+        | Tok::PlusAssign
+        | Tok::Word(_)
+        | Tok::SingleQuoted(_)
+        | Tok::DoubleQuoted(_)
+        | Tok::AnsiCQuoted(_)
+        | Tok::Dollar(_)
+        | Tok::DollarBrace(_)
+        | Tok::DollarParen
+        | Tok::DollarDblParen => true,
+        Tok::Then
+        | Tok::Else
+        | Tok::Elif
+        | Tok::Fi
+        | Tok::Do
+        | Tok::Done
+        | Tok::In
+        | Tok::Case
+        | Tok::Esac
+        | Tok::End
+        | Tok::Pipe
+        | Tok::AndAnd
+        | Tok::OrOr
+        | Tok::Amp
+        | Tok::Semi
+        | Tok::Newline
+        | Tok::LParen
+        | Tok::RParen
+        | Tok::LBrace
+        | Tok::RBrace
+        | Tok::DblBracketClose
+        | Tok::HereString
+        | Tok::DblGt
+        | Tok::GtAmp
+        | Tok::LtAmp
+        | Tok::LtGt
+        | Tok::AmpGt
+        | Tok::Gt
+        | Tok::Lt
+        | Tok::DblSemi
+        | Tok::Backtick
+        | Tok::Comment(_)
+        | Tok::Eof => false,
+    }
+}
+
+/// Whether the statement at the cursor runs a command, which a binding before
+/// it may have been meant as the environment of: a word other than `return`,
+/// `-` or a regex mutation's subject, or a quoted or expanded head.
+fn starts_command(scanner: &mut Scanner) -> bool {
+    match scanner.peek().token.clone() {
+        Tok::Word(w) => w != "return" && w != "-" && looks_like_regex_mutation(scanner).is_none(),
+        Tok::SingleQuoted(_)
+        | Tok::DoubleQuoted(_)
+        | Tok::AnsiCQuoted(_)
+        | Tok::Dollar(_)
+        | Tok::DollarBrace(_)
+        | Tok::DollarParen
+        | Tok::DollarDblParen => true,
+        _ => false,
+    }
+}
+
+/// SB4085: a statement begun straight after a binding, with no `;` or
+/// newline between them (DD#71 rule 3). One binding needs the separator as
+/// several do. Unlike bash, a binding is never the environment of a command
+/// after it, so before a command the advice names DD#53's `/usr/bin/env`
+/// form.
+fn unseparated_binding_error(scanner: &mut Scanner, bare: Option<&str>) -> Diagnostic {
+    let (span, text) = follower(scanner);
+    let why = match bare {
+        Some(head) => format!(", because `{head}` with a space after it has an empty value"),
+        None => String::new(),
+    };
+    let env = if starts_command(scanner) {
+        "; unlike bash, a binding is not the environment of a command after it — for an \
+         external command's environment, write `/usr/bin/env NAME=VALUE CMD` (DD#53)"
+    } else {
+        ""
+    };
+    parse_error(
+        span,
+        "SB4085",
+        format!(
+            "a binding needs `;` or a newline before the next statement — `{text}` starts one \
+             here{why} (DD#71){env}"
+        ),
+    )
+}
+
+/// SB4085 after a declaration. Its list reads every later plain word as a
+/// name, so the token that ended it may be an argument of a command whose
+/// head the list took as a name; the message says where the list ended, not
+/// where a statement began.
+fn unseparated_declaration_error(scanner: &mut Scanner) -> Diagnostic {
+    let (span, text) = follower(scanner);
+    parse_error(
+        span,
+        "SB4085",
+        format!(
+            "a declaration's names run to `;` or a newline, and `{text}` cannot be one — end \
+             the declaration with `;` or a newline before the next statement (DD#71)"
+        ),
+    )
+}
+
+/// The token at the cursor, as a diagnostic span and its source text.
+fn follower(scanner: &mut Scanner) -> (Span, String) {
+    let at = scanner.peek().span;
+    let text = scanner.source_slice(at.start, at.end).to_string();
+    (span_from(scanner, at.start), text)
+}
+
 /// SB4021–SB4024 reject all postfix composition on compound commands.
 /// Sash idiom: wrap the compound in a function for composition.
 fn reject_compound_postfix(
@@ -2402,14 +2548,34 @@ fn parse_declaration_assignments(
     span: Span,
 ) -> Result<Vec<DeclAssignment>, Diagnostic> {
     let mut assignments = Vec::new();
-    while !at_declaration_end(scanner) {
-        assignments.push(parse_one_decl_assignment(scanner, span)?);
+    while declarator_follows(scanner, !assignments.is_empty()) {
+        let later = !assignments.is_empty();
+        assignments.push(parse_one_decl_assignment(scanner, span, later)?);
+    }
+    if !assignments.is_empty() && begins_statement(scanner) {
+        return Err(unseparated_declaration_error(scanner));
     }
     Ok(assignments)
 }
 
+/// Whether a declarator follows. After the first one only a plain word
+/// continues the list; a keyword, quote, expansion or test begins the next
+/// statement.
+fn declarator_follows(scanner: &mut Scanner, later: bool) -> bool {
+    !at_declaration_end(scanner) && (!later || continues_declaration(scanner))
+}
+
+/// Whether the token at the cursor is a later declarator: a plain word that
+/// is not an fd-tagged redirect (`2>f`). Bare declarators stay legal (`str a
+/// b`), so no lookup decides whether a word names a command (DD#71).
+fn continues_declaration(scanner: &mut Scanner) -> bool {
+    matches!(scanner.peek().token, Tok::Word(_)) && postfix_at(scanner).is_none()
+}
+
 /// Whether the next token ends a declaration's list of declarators, so it
-/// must not be taken as the next declarator name.
+/// must not be taken as the next declarator name. After the first
+/// declarator, [`continues_declaration`] also ends the list at any token
+/// that is not a plain word, and a statement begun there is SB4085.
 fn at_declaration_end(scanner: &mut Scanner) -> bool {
     scanner.at_eof()
         || matches!(
@@ -2475,26 +2641,23 @@ fn at_declaration_end(scanner: &mut Scanner) -> bool {
 fn parse_one_decl_assignment(
     scanner: &mut Scanner,
     span: Span,
+    later: bool,
 ) -> Result<DeclAssignment, Diagnostic> {
     let start = scanner.peek().span.start;
-    let name = expect_identifier(scanner, span, "expected variable name in declaration")?;
+    let name = if later {
+        later_declarator_name(scanner, span)?
+    } else {
+        expect_identifier(scanner, span, "expected variable name in declaration")?
+    };
     let source = NodeSource {
         id: None,
         origin: scanner.source_since(start),
     };
 
     if matches!(scanner.peek().token, Tok::Eq) {
+        let glued = scanner.next_is_adjacent();
         scanner.next(); // consume =
-        if matches!(scanner.peek().token, Tok::LParen) {
-            scanner.next();
-            let arr = parse_array_literal(scanner, span)?;
-            return Ok(DeclAssignment {
-                source,
-                name,
-                value: Some(arr),
-            });
-        }
-        let value = parse_assignment_value(scanner)?;
+        let value = parse_binding_value(scanner, start, glued, span)?;
         return Ok(DeclAssignment {
             source,
             name,
@@ -2520,6 +2683,32 @@ fn parse_one_decl_assignment(
         value: None,
     })
 }
+
+/// A later declarator's name, which [`continues_declaration`] admits only as
+/// a plain word. The list reads every such word as a name, so an invalid one
+/// is often a command, or a command's argument, that the declaration ran
+/// into; unless an `=` shows it was meant as a declarator, SB4014 says where
+/// the list ends.
+fn later_declarator_name(scanner: &mut Scanner, span: Span) -> Result<String, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let name_span = span_from(scanner, start);
+    let name = expect_word(scanner, span, "expected variable name in declaration")?;
+    if is_plain_identifier(&name) {
+        return Ok(name);
+    }
+    let mut err = invalid_name_error(name_span, &name);
+    if !matches!(scanner.peek().token, Tok::Eq | Tok::PlusAssign) {
+        err.message.push_str(LATER_DECLARATOR_ADVICE);
+    }
+    Err(err)
+}
+
+/// Advice for a refused later bare declarator, which may be the head of a
+/// command the author meant to follow the declaration: its list reads every
+/// later plain word as a name (DD#71). Shared by SB4014 here and by the
+/// reserved-name checks (SB5092, SB4019) in validation.
+pub(crate) const LATER_DECLARATOR_ADVICE: &str = "; a declaration reads each later word as a \
+     name until `;` or a newline — end it before a command that follows it";
 
 fn retired_end_error(span: Span) -> Diagnostic {
     parse_error(
@@ -4055,12 +4244,34 @@ fn parse_simple_or_assignment(scanner: &mut Scanner) -> Result<Statement, Diagno
     let span = span_from(scanner, sp.start);
 
     if looks_like_assignment(scanner) {
-        return parse_assignment(scanner, span);
+        return parse_binding_statement(scanner, sp.start, span);
     }
     if let Some(name) = looks_like_regex_mutation(scanner) {
         return parse_regex_mutation(scanner, span, &name);
     }
     parse_command(scanner, span)
+}
+
+/// One binding of a plain list, starting at `start`. Another binding
+/// continues the list (DD#71 rule 3); whatever else starts a statement needs
+/// a separator first.
+fn parse_binding_statement(
+    scanner: &mut Scanner,
+    start: usize,
+    span: Span,
+) -> Result<Statement, Diagnostic> {
+    let stmt = parse_assignment(scanner, span)?;
+    if looks_like_assignment(scanner) || !begins_statement(scanner) {
+        return Ok(stmt);
+    }
+    let head = scanner.consumed_source_since(start).to_string();
+    let bare = matches!(&stmt.kind, StmtKind::Assignment(a)
+        if matches!(&a.value.kind, ExprKind::Literal(v) if v.is_empty()))
+        && head.ends_with('=');
+    Err(unseparated_binding_error(
+        scanner,
+        bare.then_some(head.as_str()),
+    ))
 }
 
 /// `name = value` / `name += value` / `name[idx] = value` shape probe.
@@ -4118,37 +4329,9 @@ fn parse_assignment(scanner: &mut Scanner, span: Span) -> Result<Statement, Diag
 
     let (name, index) = parse_assignment_lhs(scanner, raw_name, span)?;
 
+    let glued = scanner.next_is_adjacent();
     let op = parse_assign_op(scanner);
-
-    // Check for array literal: =(...)
-    if matches!(scanner.peek().token, Tok::LParen) {
-        scanner.next();
-        let arr = parse_array_literal(scanner, span)?;
-        return Ok(Statement::new(
-            StmtKind::Assignment(Assignment {
-                name,
-                index,
-                op,
-                value: arr,
-            }),
-            span,
-        ));
-    }
-
-    // Check for empty assignment (newline/semi/eof immediately)
-    if scanner.at_eof() || matches!(scanner.peek().token, Tok::Newline | Tok::Semi) {
-        return Ok(Statement::new(
-            StmtKind::Assignment(Assignment {
-                name,
-                index,
-                op,
-                value: Expr::new(ExprKind::Literal(String::new()), span),
-            }),
-            span,
-        ));
-    }
-
-    let value = parse_assignment_value(scanner)?;
+    let value = parse_binding_value(scanner, name_tok.span.start, glued, span)?;
 
     Ok(Statement::new(
         StmtKind::Assignment(Assignment {
@@ -4159,6 +4342,70 @@ fn parse_assignment(scanner: &mut Scanner, span: Span) -> Result<Statement, Diag
         }),
         span,
     ))
+}
+
+/// What a binding's value is, read just after its `=` or `+=`; `glued` says
+/// whether that operator touched the name. A value is an operand word
+/// (DD#71) and an `=` binds only symmetrically (DD#100, DD#118), so a value
+/// standing apart from a glued `=` is no value at all: `a= x` binds `a` to
+/// the empty string before `x`, which is a statement of its own, as `{ a= }`
+/// leaves the `}` to close its block. An end of statement does the same,
+/// and so does an enclosing closer after a spaced `=` (`{ msg = }`). A
+/// closer glued to the `=` is an ordinary character of the value. `(`
+/// opens a collection literal when it touches a glued `=` or follows a
+/// spaced one; standing apart from a glued `=` it is SB4085.
+fn parse_binding_value(
+    scanner: &mut Scanner,
+    start: usize,
+    glued: bool,
+    span: Span,
+) -> Result<Expr, Diagnostic> {
+    if binding_value_is_empty(scanner, glued) {
+        return Ok(Expr::new(ExprKind::Literal(String::new()), span));
+    }
+    if matches!(scanner.peek().token, Tok::LParen) {
+        return parse_collection_value(scanner, start, glued, span);
+    }
+    parse_assignment_value(scanner)
+}
+
+/// Whether the binding's value is empty: at an end of statement, at whatever
+/// stands apart from a glued `=` except `(`, and at a closer after a spaced
+/// `=`.
+fn binding_value_is_empty(scanner: &mut Scanner, glued: bool) -> bool {
+    if scanner.at_eof() {
+        return true;
+    }
+    match scanner.peek().token {
+        Tok::Newline | Tok::Semi => true,
+        Tok::LParen => false,
+        Tok::RBrace | Tok::RParen if !glued => true,
+        _ => glued && !scanner.next_is_adjacent(),
+    }
+}
+
+/// A collection literal, whose `(` touches a glued `=` or follows a spaced
+/// one; standing apart from a glued `=` it is SB4085.
+fn parse_collection_value(
+    scanner: &mut Scanner,
+    start: usize,
+    glued: bool,
+    span: Span,
+) -> Result<Expr, Diagnostic> {
+    if glued && !scanner.next_is_adjacent() {
+        let head = scanner.consumed_source_since(start).to_string();
+        let (at, _) = follower(scanner);
+        return Err(parse_error(
+            at,
+            "SB4085",
+            format!(
+                "`{head}` with a space after it has an empty value, so this `(` cannot \
+                 begin one — a collection literal touches the operator: `{head}(…)` (DD#71)"
+            ),
+        ));
+    }
+    scanner.next();
+    parse_array_literal(scanner, span)
 }
 
 /// Read and write keys share their bracket extent and operand-word parser.
@@ -5361,7 +5608,44 @@ fn parse_and_or_operand(scanner: &mut Scanner, spelling: &str) -> Result<AndOrRi
     if let Some(d) = dispatch_in(&right) {
         return Err(dispatch_stmt_only_error(d.span));
     }
+    if let Some(err) = binding_list_operand(scanner, &right, spelling) {
+        return Err(err);
+    }
     Ok(AndOrRight::Operand(Box::new(right)))
+}
+
+/// SB4085 for a list of bindings as the right operand of `&&`/`||`. A lone
+/// binding there is conditional; with a second one after it, nothing says
+/// whether that one is too (DD#71 rule 3). A declaration's declarators make
+/// the same list.
+fn binding_list_operand(
+    scanner: &mut Scanner,
+    right: &Statement,
+    spelling: &str,
+) -> Option<Diagnostic> {
+    let (span, second) = match &right.kind {
+        StmtKind::Assignment(_) if looks_like_assignment(scanner) => {
+            let (span, text) = follower(scanner);
+            let name = text.split('[').next().unwrap_or_default().to_string();
+            (span, name)
+        }
+        // At the second binding, as for a plain list: one binding alone is a
+        // legal operand, so the second is what makes this a list.
+        StmtKind::Declaration(d) if d.assignments.len() > 1 => {
+            let second = &d.assignments[1];
+            (second.start(right.span), second.name.clone())
+        }
+        _ => return None,
+    };
+    Some(parse_error(
+        span,
+        "SB4085",
+        format!(
+            "a list of bindings can't be an operand of `{spelling}` (DD#71) — write `cmd \
+             {spelling} {{ …; … }}` to make each binding conditional, or bind `{second}` in a \
+             statement of its own to bind it regardless"
+        ),
+    ))
 }
 
 /// The block of `cmd && { … }` / `cmd || { … }` (the `{` is at the cursor).

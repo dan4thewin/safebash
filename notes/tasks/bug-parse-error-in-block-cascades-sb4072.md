@@ -134,6 +134,23 @@ binaries in native mode, and m4, r7 and r8 in C too. At that time,
 skw.20 and cnd.22-cnd.24 left this SB4072 unasserted and cited this
 task. skw.20's contract now changes under DD68, as noted above.
 
+## A third cohort: binding boundaries (journal 754)
+
+`q-statement-form-residuals` made a binding list end at `;` or a newline
+(SB4085, a binding needs a separator). Its errors unwind like any other parse
+error, so inside a block they cascade:
+
+| Id | Program | First diagnostic | SB4072 at | On 3b08f937 |
+|---|---|---|---|---|
+| b1 | `fn f {` / `  a=1 b` / `  echo "$a$b"` / `}` / `f` | SB4085 at 2:7 | 4:1 | SB5011 at 2:7 alone, "command 'b' not found" |
+| b2 | `fn f {` / `  a= x` / `  echo "$a"` / `}` / `f` | SB4085 at 2:6 | 4:1 | compiled, reading `a= x` as `a=x` |
+| b3 | `fn f {` / `  a=1 b=2 /bin/echo hi` / `}` / `f` | SB4085 at 2:11 | 3:1 | SB5050 at 2:3 and 2:7, dead `a` and `b` |
+| b4 | `fn f {` / `  str a=1 "$b"` / `  echo "$a"` / `}` / `f` | SB4085 at 2:11 | 4:1 | SB4014 at 2:3, then the same |
+| b5 | `if /bin/true {` / `  a=1 b` / `}` | SB4085 at 2:7 | 3:1 | SB5011 at 2:7 alone |
+
+Run on both binaries in native mode; the parser is shared by both backends.
+b4 was already a cascade; the others are new to this task's cohort.
+
 ## Fix
 
 Recommendation (made during D1, not yet ruled): when the parser recovers

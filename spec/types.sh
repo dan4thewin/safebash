@@ -3566,8 +3566,10 @@ run_sash 'int n=-; echo $n'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'cannot assign string'* \
    && $err != *'panicked'* ]]; chk lit64.4
 
+# An empty value binds the empty string (DD#71), exactly as `int n=""` does.
 run_sash 'int n=; echo $n'
-[[ $rc != 0 && -z $out && $err == *SB4014* && $err == *'expected expression'* ]]; chk lit64.5
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'cannot assign string'* \
+   && $err != *'panicked'* ]]; chk lit64.5
 
 run_sash 'int n=9223372036854775808; echo $n'
 [[ $rc != 0 && -z $out && $err == *SB4026* && $err == *'integer literal out of range'* ]]; chk lit64.6

@@ -156,8 +156,8 @@ DD68 permits a brace-form `else`/`elif` to follow its preceding body
 across newlines and comments, but not across `;` or another statement.
 That clause-only exception does not attach next-line operators, redirects
 or background marks to a completed statement. It is implemented in
-`q-clause-on-next-line` (journal 682); the other separator/binding-list work remains in
-`q-statement-form-residuals`.
+`q-clause-on-next-line` (journal 682); the other separator/binding-list work ~~remains in
+`q-statement-form-residuals`~~ is implemented in `q-statement-form-residuals` (journal 754).
 
 **One or more adjacent assignments form a binding list.** Plain
 assignments and typed declarations use the same boundary rule: before
@@ -198,11 +198,40 @@ finish a capture's adjacent resolution before starting the next pair.
 Clean captures and DD91's explicit `:!` reads retain their existing
 contracts; this is not a new requirement to attest every `$()` expression.
 
-Enforcement is pending in the existing P4 `q-statement-form-residuals`,
-now implementation work. DD53 retains `/usr/bin/env` for environment
+~~Enforcement is pending in the existing P4 `q-statement-form-residuals`,
+now implementation work.~~ DD53 retains `/usr/bin/env` for environment
 prefixes; DD68 retains the real body forms and conditional-block sugar.
-General command groups remain retired. Journal 599 records the ruling;
-no diagnostic number or internal representation is selected here.
+General command groups remain retired. Journal 599 records the ruling~~;
+no diagnostic number or internal representation is selected here~~.
+
+SB4085 (binding list form refused) enforces it (journal 754):
+
+- A statement after a binding list or declaration without `;` or a
+  newline is refused at the statement's first word, which the message
+  names. Before a command, the advice names `/usr/bin/env NAME=VALUE CMD`
+  (DD53). A value's own closing quote, `$((…))` or `$(…)` leaves the
+  list open.
+- `a= x` has an empty value, so `x` starts a statement, and the message
+  says so. A `(` after `a= ` cannot begin a collection literal, which
+  touches its operator (`a=(…)`). A glued empty value still binds `""`
+  before a later binding (`a= b=1`), and an enclosing closer ends it
+  (`if c { a= }`).
+- A list of two or more bindings is not an `&&`/`||` operand. The
+  column is the second binding's, and the advice offers conditional-block
+  sugar or a separate statement. A single binding or declarator remains
+  an operand (`cmd && str c=1`).
+- A declaration reads each later word as a declarator name. A word that
+  cannot be a name (a quoted word, an expansion, a keyword) ends the
+  declaration and is SB4085. A word that could be a name stays one: a path
+  is SB4014 (invalid name), and a builtin or function name keeps SB5092
+  (name shadows builtin) or SB4019 (name collision). Each adds the advice
+  to end the declaration first.
+- Per-binding adjacency now covers declaration lists, including a bare
+  declarator (DD121). Each declarator also has its own signal window
+  (DD128 §5).
+
+Specs: errors.sh 71.10-71.24, taint.sh bfb.39-bfb.42, terminal.sh
+sigguard.17-sigguard.19, and convert.sh 57.264-57.268 (DD53's conversion).
 
 ## Multi-exact dispatch arms (falls out of the operand rule)
 
@@ -292,8 +321,11 @@ everywhere, and either spelling is SB4082, whose advice concerns the
 block (end the binding, then write the commands without braces) rather
 than the valid variable name.
 The 2026-11-09 boundary rule above settles the separate non-group
-assignment/declaration asymmetry; `q-statement-form-residuals` owns its
-pending implementation. Neither refusal changes the operand-word rule.
+assignment/declaration asymmetry; ~~`q-statement-form-residuals` owns its
+pending implementation~~ journal 754 implements it. `s=x /bin/echo hi` and
+`str a=1 "$a"` are SB4085, and `int n=1 /bin/echo hi` stays SB4014 with
+advice to end the declaration (errors.sh 71.10, 71.20, 71.21). Neither
+refusal changes the operand-word rule.
 
 Specs: errors.sh 71.1-71.8 and brace.sh bc.h20-bc.h22 (71.9, the
 statement-level SB4014, retired with it). Journal 537.

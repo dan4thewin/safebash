@@ -84,9 +84,19 @@ DD71's 2026-11-09 boundary rule also rejects `FOO=bar cmd` as an
 implicit sequence of a sash binding and a command. Write `FOO=bar; cmd`
 for that sequence, or use a newline; neither form sets the command's
 environment. One or several bindings follow the same rule, with or
-without a declaration keyword. Enforcement is pending in
-`q-statement-form-residuals`; `/usr/bin/env` remains the explicit
-environment mechanism.
+without a declaration keyword. ~~Enforcement is pending in
+`q-statement-form-residuals`;~~ SB4085 (binding list form refused)
+enforces it (journal 754, errors.sh 71.10-71.15), and its advice before a
+command names `/usr/bin/env NAME=VALUE CMD`. `/usr/bin/env` remains the
+explicit environment mechanism.
+
+sash-convert coerces a bash prefix on an external command into that
+spelling, including empty values, pipeline stages, a leading redirect and
+a prefix inside a capture. A prefix on a function, a bash builtin or a
+computed command has no `/usr/bin/env` meaning, and neither does an
+append, array-literal or subscript entry. Such a line is left as written
+with a `# MANUAL:` note naming the reason. A capture in an entry is not a
+binding, so it gets no attest hint (convert.sh 57.264-57.266).
 
 ## Rationale
 

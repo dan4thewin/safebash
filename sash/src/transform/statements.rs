@@ -831,8 +831,17 @@ fn lower_declaration_stmt(
 ) -> BlockId {
     let is_array = d.flags.iter().any(|f| f == "-a");
     let is_assoc = d.flags.iter().any(|f| f == "-A");
+    // DD#71 rule 3 / DD#128: each declarator of a list is its own acquisition,
+    // so signal planning must be able to begin a window at it.
+    let own_origins = d.assignments.len() > 1;
     for a in &d.assignments {
+        let parent = own_origins.then(|| {
+            ssa.enter_source(a.start(state.stmt_span), Some(a.source), None, false, block)
+        });
         block = lower_one_declaration(a, d, is_array, is_assoc, ssa, state, block);
+        if let Some(parent) = parent {
+            ssa.leave_source(parent, block);
+        }
     }
     block
 }
