@@ -145,3 +145,9 @@ because "a job has its own process status" (nonvoid.24). The `-` does not
 touch that status, so it discards nothing. Should an inert job `-` be
 SB4076 like `- v`, or stay legal?
 
+
+## Postponed, 2026-12-31
+
+DG postponed this task, with the FLAG above, after journal 753's brief
+("postpone, next?"). It stays open with its tier; #7,
+q-statement-form-residuals, went ahead of it.

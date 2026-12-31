@@ -276,3 +276,23 @@ That leaves this task's own rows open: d3 (`s=x /bin/echo hi` still
 prints `hi`, then `x`) and the declaration lists' attest adjacency.
 csfx.19 moved onto an `if` vehicle and still pins only that its first
 diagnostic is at the `2`; what that word starts remains this task's.
+
+## Recheck, 2026-12-31 (01e3a5b8)
+
+| Program | Result |
+|---|---|
+| `s=x /bin/echo hi` then `echo "[$s]"` | compiles; `hi`, then `[x]` |
+| `a=one b=two /bin/echo hi` | compiles; `hi`, then the bindings |
+| `str a=one /bin/echo hi`, `int n=1 /bin/echo hi` | SB4014 "invalid name `/bin/echo`" |
+| `str a=$(- getenv HOME) b=clean; attest a [[ -n $a ]]` | compiles |
+| its plain twin, after `str a="" b=""` | SB5088 at the attest |
+| `str a=$(- getenv HOME) b=$(- getenv PATH); attest a …; attest b …` | SB5088 on `b`'s attest only; the plain twin reports both |
+| `if /bin/true { echo yes } echo done`, `fn f { echo in } f` | compile and run |
+| `if /bin/true { /bin/echo hi } 2 >/dev/null` | SB5011 at the `2` |
+
+The converter coercion that DD53 describes is missing. `sash-convert`
+passes bash `FOO=bar grep p f`, `LC_ALL=C sort f` and `X=1 Y=2 printenv X`
+through unchanged, so sash runs a binding and then the command, which never
+sees the variable. The coercion lived in the lowerer that the parser
+migration deleted (per-command-env-vars). Restoring it as
+`/usr/bin/env FOO=bar …` is part of preserving DD53's conversion here.

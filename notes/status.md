@@ -33,9 +33,10 @@ discarded capture condition is SB4025. #5,
 [non-adjacent suppression](tasks/reject-nonadjacent-suppression.md), landed
 in [journal 753](journal/753-a-binding-has-nothing-to-discard.md): a binding
 has no status, so a `-` before one is SB4076 whatever its value, and the
-advice names where a `-` could stand instead. Next is #6,
-[pointless statements](tasks/reject-pointless-statements.md); its task
-carries a FLAG for DG on the inert `-` in `- v &`.
+advice names where a `-` could stand instead. #6,
+[pointless statements](tasks/reject-pointless-statements.md), is postponed
+(DG, 2026-12-31) with its FLAG on the inert `-` in `- v &`. Next is #7,
+[statement-form residuals](tasks/q-statement-form-residuals.md).
 
 Every open task carries an `rc:` tier, defined in AGENTS.md: 16 `blocker`,
 11 `decide`, 34 `want`, 40 `known` and 60 `post`. The blockers are the 8
@@ -60,13 +61,13 @@ grep -l '^rc: decide' $(grep -l '^status: open' *.md)
 
 ## Next
 
-After #6: [statement-form residuals](tasks/q-statement-form-residuals.md),
-[`exec` in captures](tasks/q-exec-in-capture.md),
+After #7: [`exec` in captures](tasks/q-exec-in-capture.md),
 [direct-exec background jobs](tasks/background-external-direct-exec.md),
 [stage redirect order](tasks/q-stage-capture-redirect-order.md),
 [capture hoisting order](tasks/q-capture-hoisting-order.md),
-[uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md) and
-[recoverable file failures](tasks/recoverable-file-failures.md).
+[uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md),
+[recoverable file failures](tasks/recoverable-file-failures.md) and the
+postponed #6.
 DG's 2026-12-11 chain also still holds
 [splat checks in capture operands](tasks/bug-splat-check-skips-capture-bodies.md),
 [sparse map conversion](tasks/bug-map-from-sparse-array.md),
