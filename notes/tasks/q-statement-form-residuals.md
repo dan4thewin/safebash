@@ -292,7 +292,9 @@ diagnostic is at the `2`; what that word starts remains this task's.
 
 The converter coercion that DD53 describes is missing. `sash-convert`
 passes bash `FOO=bar grep p f`, `LC_ALL=C sort f` and `X=1 Y=2 printenv X`
-through unchanged, so sash runs a binding and then the command, which never
-sees the variable. The coercion lived in the lowerer that the parser
-migration deleted (per-command-env-vars). Restoring it as
+through unchanged and reports nothing. sash then refuses each prefix
+binding as SB5050 (dead variable); for `LC_ALL` the note already suggests
+`/usr/bin/env LC_ALL=… CMD`. The split runs silently only when the name
+is also read elsewhere, as in d3. The coercion lived in the lowerer that
+the parser migration deleted (per-command-env-vars). Restoring it as
 `/usr/bin/env FOO=bar …` is part of preserving DD53's conversion here.
