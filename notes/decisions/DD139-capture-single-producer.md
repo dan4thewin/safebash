@@ -494,8 +494,10 @@ The AI's readings, reported for veto with the implementation (journal 755):
 - Reachability is structural: a call counts wherever it is written. That
   covers a function stage of a pipeline producer (F2's reading above) and
   a background job. Both fork, so their `exec` would replace only a child,
-  as in F2; the footgun framing refuses them anyway, as it does an
-  `exec PROGRAM &` written in a reached function.
+  as in F2; the footgun framing refuses them anyway, as it does ~~an
+  `exec PROGRAM &` written in a reached function~~ an `exec` that a
+  background list runs there (`a && exec PROGRAM &`). A lone
+  `exec PROGRAM &` is SB4086 since journal 757, a parse error.
 - Integer functions are roots in their own right, so an arithmetic call
   needs no edge. `$(( (h) ))` and `int n=$(h)` are refused alike, and a
   capture of the integer does not add the capture reason.
@@ -508,7 +510,9 @@ function, and shows the shortest call chain. It names what reaches the
 `exec` rather than what the `exec` would replace, since along a forked edge
 it replaces only a child. Where the captured call is the producer's whole
 command, it advises isolating it, keeping a `-`: `$(- exec f …)`.
-cap.104-109 pin it; cap.104 replaces cap.36.
+~~cap.104-109 pin it; cap.104 replaces cap.36.~~ cap.105-109 and cap.115
+pin it. cap.115 replaces cap.104 (journal 757), which replaced cap.36:
+cap.104's `exec PROGRAM &` is SB4086 now.
 
 ## DG's job ruling, 2027-01-01
 
@@ -537,14 +541,18 @@ The AI's readings, reported for veto with the implementation (journal 756):
 - A capture's own operands run in this process with the capture in place,
   so a value call among them is reached (cap.112). `$(exec f …)`'s operands
   run in its child and are exempt, with the call.
-- `exec PROGRAM &` in a reached function draws both SB5118 and SB5119.
+- ~~`exec PROGRAM &` in a reached function draws both SB5118 and SB5119.~~
+  A lone `exec PROGRAM &` in a reached function is SB4086 alone (journal
+  757). A list job's `exec` there (`a && exec PROGRAM &`) draws both SB5118
+  and SB5119 (cap.116).
 
 SB5119 shares SB5118's search in `sash/src/validate/exec_reach.rs`. It is
 located at the job, names the capture's position and the shortest call
 chain, and advises a redirect (`>FILE`, `>&2`). Where the captured call is
 the producer's whole command, it also advises isolating it as
-`$(exec f …)`. cap.110-114 pin it. cap.92 became a refusal, and cap.99,
-cap.104 and cap.105 redirect their jobs.
+`$(exec f …)`. cap.110-114 pin it. cap.92 became a refusal, and
+~~cap.99, cap.104 and cap.105~~ cap.99 and cap.105 redirect their jobs;
+journal 757 retired cap.104.
 
 The walker starts from fd 1, so it misses a job that reaches the capture
 through another descriptor: under `$(f 2>&1)`, through an `exec 3>&1`
@@ -633,7 +641,8 @@ journal 714 has the method.
   `capture` scope owner (`docs/IR.md`, DD104), which becomes vacant.
   Journal 716 retired `cap.35` as `cap.37`, which pins SB5113 at the
   `exec` operand; `cap.36` ~~stays with~~ was retired by
-  `q-exec-in-capture` as `cap.104` (journal 755). `jir.21`
+  `q-exec-in-capture` as `cap.104` (journal 755), itself retired as
+  `cap.115` (journal 757). `jir.21`
   replaces `jir.19`: the function `third` now owns `item`.
 - **Related findings.**
   - `$(! :)` is tainted, because a one-stage `!` pipeline takes the forked

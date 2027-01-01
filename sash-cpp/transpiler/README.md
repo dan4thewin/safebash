@@ -431,11 +431,12 @@ and [scalar readline can report a real error as EOF](../../notes/tasks/bug-readl
 The consumer neither claims common-contract acceptance of the crashing form
 nor copies the silent EOF error.
 
-Ordinary external jobs retain current native's wrapper process; `$!` names
-that wrapper. Command-bearing exec replaces its current process, including
-inside a job's named callee; `$!` then names the replacement. The pending
-direct-exec default and redundant-exec refusal
-are not implemented here. Jobs do not inherit parent cleanup destinations
+Ordinary external jobs keep a wrapper process here; `$!` names that
+wrapper. Native now execs a single external job directly and refuses a
+redundant `exec cmd &` with SB4086 (journal 757);
+[C++ parity](../../notes/tasks/cpp-direct-external-job-exec.md) is not
+implemented yet. Command-bearing exec replaces its current process, including
+inside a job's named callee; `$!` then names the replacement. Jobs do not inherit parent cleanup destinations
 or run parent handlers, but they retain actual lexical positionals, locals,
 collection slots and the physical pre-fork last-child PID. Permission to
 read those latches remains frontend-owned. Outer discard never suppresses

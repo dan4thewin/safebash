@@ -1162,6 +1162,10 @@ fn place_or_reset(
 /// (never through a handler — DD#128), the parent continues with the pid in `$!`.
 /// The child is lowered in a forked context, so none of its versions,
 /// reader bindings or jump targets reach the parent's code.
+///
+/// DD#55: a job that is one external command execs it in the forked child,
+/// as source `exec` does, so `$!` is the program itself and no wrapper waits
+/// on it or reports its status.
 fn lower_background(
     l: &List,
     ssa: &mut SsaProgram,
@@ -1176,7 +1180,19 @@ fn lower_background(
     };
 
     let parent = state.enter_forked_child();
+    assert!(
+        state.direct_job.is_none(),
+        "ICE: a background job started while {:?} still awaited its direct exec",
+        state.direct_job
+    );
+    let direct = direct_job_command(&l.left, state);
+    state.direct_job = direct;
     let child_end = lower_one(&l.left, ssa, state, child_block);
+    assert!(
+        state.direct_job.is_none(),
+        "ICE: background job {direct:?} was classified as one external command, \
+         but its lowering never reached emit_external_command"
+    );
     ssa.block_mut(child_end).terminator = Terminator::ChildExit;
     state.exit_forked_child(parent);
 
@@ -1190,6 +1206,44 @@ fn lower_background(
         state.suppressed == 0,
     ));
     parent_block
+}
+
+/// DD#55: the command statement a job's child execs directly — one external
+/// command, possibly `-`-marked or redirected. A function, builtin, pipeline
+/// or list job keeps the wrapper. Classified by `command_target` against the
+/// functions defined so far, exactly as `handle_function_call_or_command`
+/// dispatches the same name.
+///
+/// **Total over `StmtKind` on purpose — do not add a wildcard.**
+fn direct_job_command(stmt: &Statement, state: &VersionState) -> Option<NodeId> {
+    match &stmt.kind {
+        StmtKind::Suppressed(inner) => direct_job_command(inner, state),
+        StmtKind::Redirected(r) => direct_job_command(&r.body, state),
+        StmtKind::Command(c) => {
+            let name = literal_name_of(&c.name);
+            let is_function = |name: &str| state.function_bodies.contains_key(name);
+            let target = crate::resolve::command_target(name, &is_function);
+            if target == crate::resolve::CommandTarget::External {
+                stmt.source.id
+            } else {
+                None
+            }
+        }
+        StmtKind::Assignment(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::Pipeline(_)
+        | StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::For(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::List(_)
+        | StmtKind::Group(_)
+        | StmtKind::Negated(_)
+        | StmtKind::ArithTest(_)
+        | StmtKind::ReturnProducer(_) => None,
+    }
 }
 
 /// Build privately, then replace the destination only after a complete conversion.

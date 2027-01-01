@@ -5974,7 +5974,7 @@ fn is_named_command(c: &Command, name: &str) -> bool {
 /// and `return 3 &` / `break &` ran parent code in the child. This is SB4022's
 /// principle for a pipeline stage, applied to the other forked child.
 fn background_list_op(scanner: &mut Scanner, left: Statement) -> Result<Statement, Diagnostic> {
-    if let Some(err) = background_fault(&left) {
+    if let Some(err) = background_fault(&left, true) {
         return Err(err);
     }
     let span = left.span;
@@ -6009,21 +6009,26 @@ fn background_list_op(scanner: &mut Scanner, left: Statement) -> Result<Statemen
 /// through an arm that was an ICE; DD#143 now refuses a compound under `!`
 /// (SB4083) before the job is judged.
 ///
+/// `direct` holds while `stmt` is the whole job, through its marks and
+/// redirects; a list operand or pipeline stage is only part of one.
+///
 /// **Total over `StmtKind` on purpose — do not add a wildcard.** A new kind
 /// must say whether a fork loses what it does.
-fn background_fault(stmt: &Statement) -> Option<Diagnostic> {
+fn background_fault(stmt: &Statement, direct: bool) -> Option<Diagnostic> {
     match &stmt.kind {
-        StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => background_fault(inner),
-        StmtKind::Redirected(r) => background_fault(&r.body),
-        StmtKind::List(l) => background_fault(&l.left).or_else(|| background_fault(&l.right)),
-        StmtKind::Pipeline(p) => p.commands.iter().find_map(background_fault),
+        StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => background_fault(inner, direct),
+        StmtKind::Redirected(r) => background_fault(&r.body, direct),
+        StmtKind::List(l) => {
+            background_fault(&l.left, false).or_else(|| background_fault(&l.right, false))
+        }
+        StmtKind::Pipeline(p) => p.commands.iter().find_map(|s| background_fault(s, false)),
         StmtKind::Assignment(_)
         | StmtKind::Declaration(_)
         | StmtKind::Group(Group {
             origin: GroupOrigin::ArithComma,
             ..
         }) => statement_form_label(stmt).map(|what| background_effect_error(stmt.span, what)),
-        StmtKind::Command(c) => command_background_fault(stmt, c),
+        StmtKind::Command(c) => command_background_fault(stmt, c, direct),
         StmtKind::ArithTest(_) | StmtKind::Function(_) => None,
         StmtKind::If(_)
         | StmtKind::While(_)
@@ -6039,19 +6044,36 @@ fn background_fault(stmt: &Statement) -> Option<Diagnostic> {
 }
 
 /// [`background_fault`] for a command: an in-process builtin
-/// ([`in_process_builtin`]) acts on the child. `exec cmd &` is the exception:
-/// the child becomes `cmd`, so `$!` names the command and nothing is left to
-/// report its failure. That is not `cmd &`, whose child runs `cmd` as a
-/// second process (DD#55, addendum 2026-10-26). An `exec` with no command
-/// only rewires the descriptors of the process that runs it.
-fn command_background_fault(stmt: &Statement, c: &Command) -> Option<Diagnostic> {
+/// ([`in_process_builtin`]) acts on the child. `exec cmd` as a list operand
+/// is the exception, `a && exec cmd &`: the child that ran `a` becomes `cmd`.
+/// As the whole job it is SB4086, since the job's child already execs a lone
+/// external command (DD#55). An `exec` with no command only rewires the
+/// descriptors of the process that runs it.
+fn command_background_fault(stmt: &Statement, c: &Command, direct: bool) -> Option<Diagnostic> {
     let (builtin, name) = in_process_builtin(stmt)?;
     if builtin != crate::ssa::BuiltinCmd::Exec {
         return Some(background_effect_error(stmt.span, &format!("`{name}`")));
     }
-    c.args
-        .is_empty()
-        .then(|| background_effect_error(stmt.span, "`exec` without a command"))
+    if c.args.is_empty() {
+        return Some(background_effect_error(
+            stmt.span,
+            "`exec` without a command",
+        ));
+    }
+    direct.then(|| redundant_job_exec_error(c.name.span))
+}
+
+/// SB4086 — `exec cmd &`, a job that is only `exec` and its command. The
+/// advice keeps the `&`: dropping it would replace the program instead.
+fn redundant_job_exec_error(span: Span) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4086",
+        "`exec` is redundant before a background job — the job's child already \
+         execs a single command, so `$!` is that command; drop the `exec` and keep \
+         the `&` (`cmd &`)"
+            .to_string(),
+    )
 }
 
 /// SB4024 — a background job whose effect lands on the process that runs it
@@ -6764,7 +6786,7 @@ mod invariant_tests {
             StmtKind::ReturnProducer(Box::new(Statement::true_cmd(span))),
             span,
         );
-        let _ = background_fault(&ret);
+        let _ = background_fault(&ret, true);
     }
 
     fn negated_true(span: Span) -> Statement {

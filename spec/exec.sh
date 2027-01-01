@@ -70,16 +70,19 @@ out=$(sash --manifest -c 'exec grep x /etc/hostname' 2>/dev/null); rc=$?
 
 # Absolute targets count too, including repeated calls and unreachable source.
 # The unused background placeholder must not require anything from PATH.
+# ex.64 replaces ex.58 (journal 757), whose job was `exec /bin/echo
+# background &`: that `exec` is redundant now (SB4086), so the job's `exec`
+# is a list's, which still replaces the child that ran `/bin/true`.
 manifest_sash=$(command -v "${SASH:-sash}")
 out=$(PATH="$PWD/no-command-path" "$manifest_sash" --manifest -c '
 fn replace { exec /bin/echo from-function }
 replace
 exec /bin/echo after-call
-exec /bin/echo background &
+/bin/true && exec /bin/echo background &
 exec 9>/dev/null
 /bin/true
 ' 2>exec_manifest.err); rc=$?
-[[ $rc = 0 && $out = $'/bin/echo\n/bin/true' && ! -s exec_manifest.err ]]; chk ex.58
+[[ $rc = 0 && $out = $'/bin/echo\n/bin/true' && ! -s exec_manifest.err ]]; chk ex.64
 rm -f exec_manifest.err
 
 # --- close N (DD#14 fd-manipulation): the sanctioned fd-close form. Bash's

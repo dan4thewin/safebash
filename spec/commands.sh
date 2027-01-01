@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup commands
-plan=236
+plan=235
 echo "1..$plan" >&3
 
 set +e
@@ -1593,7 +1593,8 @@ rm -f rarg.out
 # abort unless checked or suppressed. Only the program's own clones are failed
 # (parent-only trace).
 
-# bgfork.1 a command job; `$!` is never read after the abort
+# bgfork.1 a command job, whose child execs the command itself, so this
+# clone is its only fork (journal 757); `$!` is never read after the abort
 run_sash_under '/bin/echo hi &
 p=$!
 - wait
@@ -1617,12 +1618,8 @@ echo bad' strace -qq -o bgfork.trace -e inject=clone:error=EAGAIN:when=1
 [[ $rc = 1 && -z $out && $rerr = "./test_bin: fork: error 11" ]] &&
     grep -q 'clone.*INJECTED' bgfork.trace; chk bgfork.3
 
-# bgfork.4 an `exec` job (forks once; the child becomes the command)
-run_sash_under 'exec /bin/echo hi &
-- wait
-echo bad' strace -qq -o bgfork.trace -e inject=clone:error=EAGAIN:when=1
-[[ $rc = 1 && -z $out && $rerr = "./test_bin: fork: error 11" ]] &&
-    grep -q 'clone.*INJECTED' bgfork.trace; chk bgfork.4
+# bgfork.4 is retired (journal 757). It pinned an `exec` job's one fork:
+# `exec CMD &` is redundant now (SB4086), and bgfork.1's job is that fork.
 
 # bgfork.5 a pipeline job: the job's own fork is the one that fails
 run_sash_under '/bin/echo a | /bin/cat &

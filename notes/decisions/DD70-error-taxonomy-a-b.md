@@ -435,7 +435,8 @@ wrapper from a single-external-command background job. After successful
 exec, no sash process remains there to emit a completion diagnostic;
 neither does the parent's `wait` emit one. A user function backgrounded
 explicitly retains ordinary body checks and their diagnostics.
-`background-external-direct-exec` owns this pending change.
+~~`background-external-direct-exec` owns this pending change.~~ It is
+implemented (journal 757).
 
 `<reason>` is the OS `strerror` text (ENOENT "No such file or directory",
 ENOSPC "No space left on device", …) via a hand-rolled errno→string table

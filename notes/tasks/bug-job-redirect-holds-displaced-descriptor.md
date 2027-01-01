@@ -49,9 +49,11 @@ The holders are copies of the descriptor, never the job's own fd 1 or 2.
    returns, immediately before it exits, and a failing command aborts
    without restoring. So the saved copy holds the reader's pipe for the
    job's whole lifetime, and the restore serves nothing. Under
-   `>/dev/null 2>&1`, the save of fd 2 also holds whatever fd 2 was. An
+   `>/dev/null 2>&1`, the save of fd 2 also holds whatever fd 2 was. ~~An
    external job is the same: its implicit wrapper applies the redirect with
-   a save, then waits for the command.
+   a save, then waits for the command.~~ An external job no longer is
+   (journal 757): its child applies the redirect and then execs the
+   command, which closes the save.
 2. **The DD#120 scope copies.** Every process holds `F_DUPFD_CLOEXEC`
    copies of the program's original 0, 1 and 2 (`SASH_SCOPE_SAVE`), and a
    forked child inherits them. In a child they hold the program's own
@@ -82,7 +84,8 @@ in native and C.
   own descriptor is the pipe.
 - An external job's wrapper also keeps the job's fd 1 as its own, so a
   command that closes its own stdout is still held by the wrapper.
-  `background-external-direct-exec` removes the wrapper and owns that.
+  ~~`background-external-direct-exec` removes the wrapper and owns that.~~
+  Journal 757 removed that wrapper.
 
 ## The fork (FLAG for DG)
 
@@ -108,4 +111,19 @@ I set P2 rather than P3 because of the outer case. A top-level
 `serve >/dev/null 2>&1 &` makes `./prog | tee log` wait until the server
 exits. Options 1-3 all release an external job's redirect case too, since
 its wrapper is a forked child. Removing the wrapper,
-`background-external-direct-exec`, would release it independently.
+`background-external-direct-exec`, ~~would release~~ released it
+independently (below).
+
+## Direct jobs, 2027-01-01 (journal 757)
+
+A job that is one external command now execs it in the job's child, with
+no wrapper. The exec closes the redirect's save and the DD#120 scope
+copies, so the external half of the first gate holds in both backends:
+55.215 reads a function whose job is `/bin/sleep 30 >/dev/null &`,
+through `f | /bin/cat` and `$(exec f)`, and 55.216 is the program's own
+reader. Both waited out the sleep on the pre-change binary. The P2 example
+above is released when `serve` is external.
+
+What remains is this task's: a function, list or pipeline job
+(`g >/dev/null &`) still holds the saved copy and the scope copies, and
+DG's ruling on the fork above is still open.

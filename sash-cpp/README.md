@@ -1245,12 +1245,13 @@ The source adapter preserves inherited lexical positionals, locals and
 collection slots while clearing parent loop/reader/return destinations.
 It also preserves the physical pre-fork last-child PID; frontend facts,
 not the consumer, determine which latch reads are legal.
-Ordinary external jobs retain native's wrapper PID. Command-bearing exec uses
+Ordinary external jobs keep a wrapper PID here. Command-bearing exec uses
 the retained resolved absolute target and replaces the child, including from a
 named callee and with admitted attached redirects. Its PID remains the one
 returned by spawn. Fd-only exec retains its separate descriptor transaction.
-The accepted pending
-native direct-exec default and redundant-exec refusal are a different task.
+Native now execs a single external job directly and refuses a redundant
+`exec cmd &` (journal 757);
+[C++ parity](../notes/tasks/cpp-direct-external-job-exec.md) is a separate task.
 
 Ordinary source temporary redirects now project setup/restoration errors
 to status 1. Their callback runs outside that catch: body failures retain

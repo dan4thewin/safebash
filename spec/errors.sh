@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=903
+plan=911
 echo "1..$plan" >&3
 
 set +e
@@ -237,20 +237,10 @@ run_sash 'fn f -> int { return 0; }; int n=$(f); echo "$n"'
 run_sash 'fn f -> int { - /bin/false; return $?; }'
 [[ $rc != 0 && -z $out && $err == *SB5012* && $err == *'explicitly discarded'* ]]; chk 55.15
 
-# 55.16 background exec failure — the CHILD reports the exec errno at the
-#       point of failure and exits 127; both messages are the child's.
-#       The parent exits 0, and that is DD#126 §2: `- wait` discards the
-#       *pid*, and the reaped status now goes to the `$(waitstatus)` latch
-#       rather than to `$?`. A parent that never reads the latch has said
-#       "I do not care" twice, so it exits on its own status. 126.36 is the
-#       spelling that propagates the failure.
-#       The command is staged, compiled against, then deleted before the
-#       binary runs (SB5095 rejects a path that was never there).
-run_sash_vanish 'SPEC_VANISH_CMD &
-- wait'
-[[ $rc = 0 && -z $err ]] \
-  && [[ $rerr == *": No such file or directory"* ]] \
-  && [[ $rerr == *"command failed (exit 127)"* ]]; chk 55.16
+# 55.16 is retired (journal 757). It pinned a vanished job command's two
+# child reports, the exec errno and the wrapper's `command failed (exit
+# 127)`. The job's child now execs the command itself, so only the errno is
+# left: 55.211 pins it, with `$!` and the status the latch receives.
 
 # 55.30 fg UNCAUGHT exec failure → child errno detail + parent uncaught
 #       abort (both lines). DD#55: child owns exec errors; parent's
@@ -2469,12 +2459,10 @@ echo "n=$(len ar)"'
   [[ $rc != 0 && -z $out \
      && $err == *':1:1: error [SB4024] `argv` isn'\''t allowed in a background job'* ]]; chk 55.127
 
-  # 55.128 (positive) `exec cmd &` stays legal: the child becomes the command
-  #        (unlike `cmd &`, whose child runs it as a second process; DD#55)
-  run_sash 'exec /bin/true &
-- wait
-echo after'
-  [[ $rc = 0 && $out = "after" && -z $rerr ]]; chk 55.128
+  # 55.128 is retired (journal 757). It pinned `exec cmd &` as legal, when
+  #        `cmd &` ran the command as a second process. The job's child now
+  #        execs a lone command itself, so that `exec` is SB4086 (55.218);
+  #        55.219 keeps the `exec` forms that still do work in a job
 
   # 55.129 a `-` operand ended the parse of its list, so the `|| c` after it
   #        escaped SB4053 and the program printed `x` (batch-531 B24, DD#95)
@@ -6210,6 +6198,196 @@ n=$(( ${m[$(- /bin/false)]:-0} + 1 ))
 echo "n=$n"'
 [[ $rc = 0 && $out = n=1 && -z $err && -z $rerr ]] || bad=1
 [[ $bad = 0 ]]; chk 55.210
+
+# ── A direct job is its command (DD#55, journal 757) ───────────────────
+# A background job that is one external command, `-`-marked or redirected
+# or not, execs that command in the job's child: no wrapper process waits on
+# it. `$!` is the command's own pid, `wait` reaps the command, and
+# `$(waitstatus)` is its status; as for any job (DD#126), the parent reports
+# nothing for a nonzero one. A function, builtin, list or pipeline job keeps
+# its wrapper. Base forked a wrapper for every job, which ran the command as
+# a second process and reported its failure.
+
+# djob_alive PID: PID becomes a live `sleep` within about five seconds (its
+# exec may still be in flight), and is then killed. A pid that never shows
+# `sleep` is left alone, since by then it may belong to anything.
+djob_alive() {
+    local pid=$1 comm="" i
+    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    for (( i = 0; i < 100; i++ )); do
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null)
+        [[ $comm = sleep ]] && break
+        sleep 0.05
+    done
+    [[ $comm = sleep ]] || return 1
+    kill "$pid" 2>/dev/null
+}
+
+# 55.211 a vanished command's job: the child reports the exec errno and
+# exits 127, which `$(waitstatus)` receives for `$!`. Base's wrapper also
+# reported `command failed (exit 127)` (55.16)
+run_sash_vanish 'SPEC_VANISH_CMD &
+int p=$!
+int r=$(wait $p)
+int s=$(waitstatus)
+echo "same=$(( r == p )) s=$s"'
+[[ $rc = 0 && $out = 'same=1 s=127' && -z $err \
+   && $rerr = "./test_bin: ${TMPDIR:-/tmp}/sash_vanish_$$: No such file or directory" ]]; chk 55.211
+
+# 55.212 a job's nonzero exit is its own status, reaped by a wait for any
+# job, with nothing reported but what the command wrote. Base's wrapper
+# reported `command failed (exit 3)`
+run_sash '/bin/sh -c '\''echo "$1" >&2; exit 3'\'' sh own-words &
+int p=$!
+int r=$(wait)
+int s=$(waitstatus)
+echo "same=$(( r == p )) s=$s"
+echo after'
+[[ $rc = 0 && $out = $'same=1 s=3\nafter' && -z $err && $rerr = own-words ]]; chk 55.212
+
+# 55.213 `$!` is the command: the pid it reports for itself (through the
+# FIFO, which also holds the program until the job has started), and the
+# pid a `kill` of `$!` ends. Base's `$!` was the wrapper, so the kill ended
+# the wrapper and left the command running
+rc=-1 out=
+rm -f djob.fifo
+mkfifo djob.fifo && run_sash '/bin/sh -c '\''echo $$ >djob.fifo; exec /bin/sleep 30'\'' &
+int p=$!
+str q=$(/bin/cat djob.fifo)
+/bin/kill $p
+int r=$(wait $p)
+int s=$(waitstatus)
+echo "q=${q:!} p=$p r=$r s=$s"'
+ok=0
+[[ $rc = 0 && -z $err && -z $rerr \
+   && $out =~ ^q=([0-9]+)\ p=([0-9]+)\ r=([0-9]+)\ s=143$ ]] \
+   && [[ ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" \
+         && ${BASH_REMATCH[2]} = "${BASH_REMATCH[3]}" ]] && ok=1
+[[ $ok = 0 && $out =~ ^q=([0-9]+) ]] && djob_alive "${BASH_REMATCH[1]}"
+rm -f djob.fifo
+[[ $ok = 1 ]]; chk 55.213
+
+# 55.214 one fork per direct job: the trace's only completed clone (a
+# restarted one ends `(To be restarted)`) is the child that execs
+# `/bin/echo`. Base cloned twice, the wrapper and then the command
+run_sash_under '/bin/echo hi &
+- wait
+echo after' strace -f -qq -o djob.trace -e trace=clone,clone3,execve
+launched=$(grep -cE '(clone3?\(|<\.\.\. clone3? resumed>).* = [0-9]+$' djob.trace)
+child=$(grep -E '(clone3?\(|<\.\.\. clone3? resumed>).* = [0-9]+$' djob.trace | grep -oE '[0-9]+$')
+[[ $rc = 0 && $out = $'hi\nafter' && -z $rerr && $launched = 1 ]] \
+   && grep -qE "^$child execve\(\"/bin/echo\", \[\"/bin/echo\", \"hi\"\]" djob.trace; chk 55.214
+rm -f djob.trace
+
+# 55.215 a reader of a function's output sees its end when the function
+# returns, though the function's job still runs: the job's own redirect
+# leaves it no copy of the reader's pipe. Base's wrapper kept the displaced
+# descriptor open until the job ended, so `f | /bin/cat` and `$(exec f)`
+# waited out the sleep and the harness timed out
+# (bug-job-redirect-holds-displaced-descriptor)
+run_sash 'fn f {
+  /bin/sleep 30 >/dev/null &
+  echo $!
+}
+f | /bin/cat
+str t=$(exec f)
+echo "${t:!}"'
+[[ $rc = 0 && -z $err && -z $rerr && $out =~ ^([0-9]+)$'\n'([0-9]+)$ ]] \
+   && p1=${BASH_REMATCH[1]} p2=${BASH_REMATCH[2]} \
+   && djob_alive "$p1" && djob_alive "$p2"; chk 55.215
+
+# 55.216 the same for the program's own reader, the harness's `$( )`, which
+# ends with the program while its job still sleeps. Base's wrapper held the
+# program's stdout until the sleep ended
+run_sash '/bin/sleep 30 >/dev/null &
+echo $!'
+[[ $rc = 0 && -z $err && -z $rerr ]] && djob_alive "$out"; chk 55.216
+
+# 55.217 (control) a function job keeps its wrapper: `$!` is the wrapper,
+# which `wait` reaps with the function's status, and the function's command
+# runs as the wrapper's child with a pid of its own, failing uncaught there
+run_sash 'fn g { /bin/sh -c '\''echo $$; exit 6'\'' }
+g &
+int p=$!
+int r=$(wait $p)
+int s=$(waitstatus)
+echo "p=$p r=$r s=$s"
+echo after'
+[[ $rc = 0 && -z $err && $rerr = './test_bin: /bin/sh: command failed (exit 6)' \
+   && $out =~ ^([0-9]+)$'\n'p=([0-9]+)\ r=([0-9]+)\ s=6$'\n'after$ ]] \
+   && [[ ${BASH_REMATCH[1]} != "${BASH_REMATCH[2]}" \
+         && ${BASH_REMATCH[2]} = "${BASH_REMATCH[3]}" ]]; chk 55.217
+
+# 55.218 SB4086: an `exec` that is a background job's whole command is
+# redundant, since the job's child already execs a lone command. One error,
+# with taint checking and without: plain, with arguments and redirects,
+# under a `-`, in a function body, and before a builtin's or a function's
+# name, which the parser cannot tell from an external's. Base accepted each
+# (55.128). In a multi-line body the error also cascades to SB4072 at the
+# body's `}` (bug-parse-error-in-block-cascades-sb4072)
+djob_redundant() {
+    local loc=$1 src=$2 taint
+    for taint in "" --no-taint; do
+        SASH_CFLAGS=$taint run_sash "$src"
+        [[ $rc != 0 && -z $out \
+           && $err == *":$loc: error [SB4086] \`exec\` is redundant before a background job — the job's child already execs a single command, so \`\$!\` is that command; drop the \`exec\` and keep the \`&\` (\`cmd &\`)" \
+           && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]] || return 1
+    done
+}
+bad=0
+djob_redundant 1:1 $'exec /bin/true &\n- wait' || bad=1
+djob_redundant 1:1 $'exec /bin/echo hi >/dev/null 2>&1 &\n- wait' || bad=1
+djob_redundant 1:3 $'- exec /bin/sh -c "exit 3" &\n- wait' || bad=1
+djob_redundant 1:3 $'- exec /bin/echo hi >/dev/null &\n- wait' || bad=1
+djob_redundant 1:1 $'exec echo hi &\n- wait' || bad=1
+djob_redundant 2:1 $'fn f { /bin/true }\nexec f &\n- wait' || bad=1
+djob_redundant 1:8 $'fn f { exec /bin/echo hi & }\nf\n- wait' || bad=1
+djob_redundant 1:10 $'fn f { - exec /bin/echo hi >/dev/null & }\nf\n- wait' || bad=1
+[[ $bad = 0 ]]; chk 55.218
+
+# 55.219 (control) the `exec` forms that still do work in a job: a list's
+# `exec` replaces the child that ran the list's left side, and a function
+# job's child execs from inside the function, after a command or without one
+run_sash 'fn r { exec /bin/echo two }
+fn k { /bin/true; exec /bin/echo three }
+/bin/true && exec /bin/echo one &
+- wait
+r &
+- wait
+k &
+- wait
+echo four'
+[[ $rc = 0 && $out = $'one\ntwo\nthree\nfour' && -z $err && -z $rerr ]]; chk 55.219
+
+# 55.220 direct jobs with arguments, redirects and a `-` mark: each
+# command's own pid is `$!` and the pid `wait` reaps, and each status
+# reaches `$(waitstatus)` unreported. The second target's subscript calls an
+# integer function with a job of its own, which the job's child runs before
+# it execs. Base's pids were the wrappers', and it reported the first job's
+# exit 5
+run_sash 'fn g -> int {
+  /bin/true &
+  - wait
+  return 1
+}
+array a=(x.out djob.out)
+/bin/sh -c '\''echo $$; exit "$1"'\'' sh 5 >djob.plain &
+int p=$!
+int r=$(wait $p)
+int s=$(waitstatus)
+- /bin/sh -c '\''echo $$; exit 4'\'' >${a[$(( (g) ))]:?missing} &
+int q=$!
+int t=$(wait $q)
+int u=$(waitstatus)
+echo "$p $r $s"
+/bin/cat djob.plain
+echo "$q $t $u"
+/bin/cat djob.out'
+[[ $rc = 0 && -z $err && -z $rerr \
+   && $out =~ ^([0-9]+)\ ([0-9]+)\ 5$'\n'([0-9]+)$'\n'([0-9]+)\ ([0-9]+)\ 4$'\n'([0-9]+)$ ]] \
+   && [[ ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" && ${BASH_REMATCH[1]} = "${BASH_REMATCH[3]}" \
+         && ${BASH_REMATCH[4]} = "${BASH_REMATCH[5]}" && ${BASH_REMATCH[4]} = "${BASH_REMATCH[6]}" ]]; chk 55.220
+rm -f djob.plain djob.out
 
 set -e
 tally

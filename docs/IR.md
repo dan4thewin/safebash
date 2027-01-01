@@ -515,6 +515,10 @@ consume the same source-keyed fact rather than resolving or recording it again.
 The consumer does not resolve PATH again. It requires a retained absolute,
 NUL-free path and still checks whether the source context is supported.
 Resolution on the producer does not establish target-host availability.
+A background job that is one external command has no row. Its child execs
+the command directly (DD55 rule 8, journal 757), so that child's `command`
+observation names the `exec` builtin, though no source `exec` exists. The
+job's source structure and `operations` are unchanged.
 
 `stage_redirects` has node rows of `{source, timing, parent_targets}`:
 

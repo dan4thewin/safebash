@@ -228,7 +228,8 @@ still runs in its own child; its pid and outcome belong to that function
 process. This changes neither the one-statement latch rule nor `wait`'s
 pid result, separate `waitstatus` output and never-abort contract.
 
-The direct-exec change is pending in `background-external-direct-exec`.
+~~The direct-exec change is pending in `background-external-direct-exec`.~~
+The direct-exec change is implemented (journal 757).
 It removes the ordinary job's implicit wrapper and completion diagnostic,
 not the parent's ability to reap a status. It introduces no process-group
 handle, automatic wait or parent-side failure report.

@@ -1677,7 +1677,7 @@ echo "$captured"
 /bin/true | /bin/cat
 if /bin/false { replace }
 if /bin/false { replace }
-exec /bin/echo direct &
+/bin/true && exec /bin/echo direct &
 exec >/dev/null
 for ((;;)) { break }
 EXIT { /bin/date }

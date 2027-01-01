@@ -385,7 +385,7 @@ NATIVE_EXPECTED = {
 }
 PID_FILES = {
     "job-pids": [
-        ("wrapper-command", "wrapper-owner", False),
+        ("marked-command", "marked-owner", True),
         ("direct-command", "direct-owner", True),
         ("prior-command", "inherited-prior", True),
         ("inherited-command", "inherited-owner", True),
@@ -772,6 +772,10 @@ def execute(binaries, *, native=False):
                     and errors[1] == b"restored-error",
                     f"{label}: diagnostics/ERR did not follow persistent stderr: {errors!r}")
         for command, owner, equal in PID_FILES.get(name, []):
+            if not native and name == "job-pids" and command == "marked-command":
+                # Native execs a single external job directly; C++ still wraps it.
+                # Repair owner: notes/tasks/cpp-direct-external-job-exec.md.
+                equal = False
             command_pid = int((work / command).read_text())
             owner_pid = int((work / owner).read_text())
             require(command_pid > 0 and owner_pid > 0 and

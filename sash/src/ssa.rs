@@ -3173,6 +3173,11 @@ pub struct VersionState {
     /// `lower_one` sets and restores it, so an inlined body or a `$( )` body
     /// reports its own statement and the enclosing one is back on return.
     pub(crate) stmt_span: crate::ir::Span,
+    /// DD#55: the command statement a background job's child execs directly,
+    /// set by `lower_background`. `emit_external_command` takes it before it
+    /// lowers any operand, so a job in a function an argument's capture calls
+    /// starts from `None` and cannot consume it.
+    pub(crate) direct_job: Option<crate::ir::NodeId>,
 }
 
 /// Permitted argument counts for a value-producing intrinsic (`len`, `sub`, …)
@@ -3378,6 +3383,7 @@ impl VersionState {
             reader_regions: Vec::new(),
             pipe_reader: None,
             stmt_span: crate::ir::Span::new(1, 1),
+            direct_job: None,
         }
     }
 

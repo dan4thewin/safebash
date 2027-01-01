@@ -612,6 +612,8 @@ fn emit_external_command(
     state: &mut VersionState,
     mut block: BlockId,
 ) -> BlockId {
+    // Taken before any operand is lowered: see `VersionState::direct_job`.
+    let direct = take_direct_job(state, source.id);
     let scope = state.pending_redirect_scope.take().unwrap_or_default();
     let raw: Vec<SsaValue> = c.args.iter().map(|a| arg_to_value(a, state)).collect();
     // DD#99: `write` IS `echo` without the trailing newline. Both lower through
@@ -623,12 +625,30 @@ fn emit_external_command(
     // Option C: `$(f)` / `$((f))` on an `-> int` function is an IntFuncCall;
     // materialize it into a temp so the argv is scalar (unlifted → codegen ICE).
     let args = lift_int_func_args(raw, ssa, state, &mut block);
+    if direct {
+        // DD#55: the job's child becomes the program — source `exec`'s SSA,
+        // with the resolved path in argv[0] as the ordinary launch has it.
+        let argv = std::iter::once(SsaValue::Literal(name.to_string()))
+            .chain(args)
+            .collect();
+        return emit_prepared_command("exec", argv, &scope, ssa, state, block);
+    }
     let args = if name == "exec" {
         resolved_exec_target_arg(args, source, state)
     } else {
         args
     };
     emit_prepared_command(name, args, &scope, ssa, state, block)
+}
+
+/// DD#55: whether `id` is the command `lower_background` classified as its
+/// job's direct exec. A match consumes the classification.
+fn take_direct_job(state: &mut VersionState, id: Option<NodeId>) -> bool {
+    let direct = id.is_some() && state.direct_job == id;
+    if direct {
+        state.direct_job = None;
+    }
+    direct
 }
 
 pub(super) fn emit_prepared_command(

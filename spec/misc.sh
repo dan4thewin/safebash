@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=228
+plan=229
 echo "1..$plan" >&3
 
 set +e
@@ -974,8 +974,9 @@ K1
   # in the capture. DD#86 and DD#139 rule 7 since reject `exec PROGRAM` there
   # (B34). cap.37 replaces cap.35, whose capture held the exec itself: rule 7
   # refuses an `exec`-headed capture whose operand is not a user function.
-  # The transitive refusal in a captured function is SB5118's, cap.104-109;
-  # it retired cap.36, which pinned only that the program ended at the exec.
+  # The transitive refusal in a captured function is SB5118's, cap.105-109
+  # and cap.115 (which replaces cap.104, the spec that retired cap.36: it
+  # pinned only that the program ended at the exec).
   run_sash 'echo before
 str x=$(exec /bin/echo hi)
 echo "after [${x:!}]"'
@@ -1262,7 +1263,7 @@ echo "[${t:!}]"'; chk cap.85
 # exception): it replaces only the child, and the parent collects the
 # output. The text is what the child wrote before the replacement followed
 # by the program's, and the status is the program's. The in-process `$(f)`
-# this does not apply to is refused (SB5118, cap.104).
+# this does not apply to is refused (SB5118, cap.115).
 cap_runs '[before
 from-exec] after' 'fn f { echo before; exec /bin/echo from-exec }
 str t=$(exec f)
@@ -1485,19 +1486,17 @@ cap_reached() {
     printf '%s\n' 'fn f { exec /bin/echo hi }' "$1" 'str x=$(g)' 'echo "[${x:!}]"'
 }
 
-# cap.104 A captured function may not replace its process. This replaces
-# cap.36, which pinned only that the program ended at the exec: `before`
-# printed and `hi` stayed in the capture that never completed. An `exec`
-# written as a background job is refused too, though it would replace only
-# the job; this one's output is redirected, or SB5119 would refuse the job
-# as well (cap.110). The advice isolates the call, keeping the producer's
+# cap.115 A captured function may not replace its process. This replaces
+# cap.104 (journal 757), which replaced cap.36: that pinned only that the
+# program ended at the exec, with `before` printed and `hi` left in the
+# capture that never completed. cap.104 also pinned `exec CMD &`, which is
+# SB4086 now (cap.116). An `exec` a background list runs is still reached,
+# though it would replace only the job's child: here in an integer
+# function, since in a captured one the list also holds the capture
+# (SB5119, cap.116). The advice isolates the call, keeping the producer's
 # own `-`.
 cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`' \
     'fn f { exec /bin/echo hi }
-echo before
-str x=$(f)
-echo "after [${x:!}]"' \
-    'fn f { exec /bin/echo hi >/dev/null & }
 echo before
 str x=$(f)
 echo "after [${x:!}]"' \
@@ -1507,7 +1506,14 @@ echo "after [${x:!}]"' \
   return 3
 }
 str x=$(- f 2>/dev/null)
-echo "[${x:!}]"'; chk cap.104
+echo "[${x:!}]"' \
+    && cap_refused ':2:16: error [SB5118] this `exec` is in integer function `g` — neither an integer function nor any function it reaches may replace its process (DD#58). Remove `exec` to run the command as a child' \
+    'fn g -> int {
+  /bin/true && exec /bin/echo hi &
+  return 1
+}
+int n=$(g)
+echo "$n"'; chk cap.115
 
 # cap.105 Nor may any function it reaches, by a call written anywhere:
 # plainly, as a pipeline stage, as a background job (redirected, or SB5119
@@ -1773,6 +1779,32 @@ echo "[${x:!}]"' \
 fn f { echo "<$1>" }
 str x=$(exec f $(( (g) )))
 echo "[${x:!}]"'; chk cap.114
+
+# cap.116 A lone `exec CMD &` in a captured function is SB4086 alone,
+# redirected or not: the parser refuses the redundant `exec` (journal 757)
+# before SB5118 and SB5119 judge the function. A list's `exec` meets both
+# of them: the list job holds the capture, and the `exec` is reached.
+cap_refused ':1:8: error [SB4086] `exec` is redundant before a background job — the job'\''s child already execs a single command, so `$!` is that command; drop the `exec` and keep the `&` (`cmd &`)' \
+    'fn f { exec /bin/echo hi & }
+echo before
+str x=$(f)
+echo "after [${x:!}]"' \
+    'fn f { exec /bin/echo hi >/dev/null & }
+echo before
+str x=$(f)
+echo "after [${x:!}]"' \
+    && { both=1
+    for taint in "" --no-taint; do
+        SASH_CFLAGS=$taint run_sash 'fn f { /bin/true && exec /bin/echo hi >/dev/null & }
+echo before
+str x=$(f)
+echo "after [${x:!}]"'
+        [[ $rc != 0 && -z $out \
+           && $err == *":1:8: error [SB5119] this background job is reached from the capture at 3:7$job_lost, or isolate the call as \`\$(exec f …)\`, which collects it"* \
+           && $err == *':1:21: error [SB5118] this `exec` is reached from the capture at 3:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`'* \
+           && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 2 ]] || both=0
+    done
+    [[ $both = 1 ]]; }; chk cap.116
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The
 # quoted path's parser was declared `-> Vec<Statement>`, so it had no way to

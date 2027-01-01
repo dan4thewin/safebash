@@ -378,8 +378,10 @@ Do not copy native's unchecked PID narrowing.
 Generated jobs clear parent control/reader destinations, not inherited
 lexical positionals, locals or collection slots. Preserve the physical
 pre-fork last-child PID: the parent's new PID assignment occurs after fork.
-Latch permissions remain frontend-owned. Ordinary external jobs retain the
-current native wrapper; command-bearing exec, including through a named
+Latch permissions remain frontend-owned. Ordinary external jobs keep a
+wrapper here, although native now execs a single external job directly
+(journal 757); `../notes/tasks/cpp-direct-external-job-exec.md` owns parity.
+Command-bearing exec, including through a named
 callee, replaces that child. Unjoined jobs have no pipeline outcome owner, so their unhandled
 setup failures must report locally. Neither an outer discard nor job
 completion may suppress body/argument checks or invoke parent handlers.

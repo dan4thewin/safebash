@@ -1,5 +1,6 @@
 title: "Exec single external background jobs directly; reject the redundant exec prefix"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -157,3 +158,37 @@ function that a capture or an integer function reaches (cap.104), in the
 structural batch. This task's refusal will cover the same spelling
 everywhere. Choose which one reports in a reached function, so the two
 neither double-report nor leave cap.104's expected text stale.
+
+## Done, 2027-01-01 (journal 757)
+
+A job that is one external command, `-`-marked or redirected or not, now
+execs it in the job's child. The wrapper and its report are gone: `$!` is
+the command, `wait` reaps it, and `$(waitstatus)` is its status. The
+transform keys the job's command by its source node, so a function job,
+even one that inlines to a single command, keeps its wrapper and checked
+body (55.217). No runtime change was needed; the child uses the existing
+`exec` path.
+
+`exec` heading a whole job is SB4086 (redundant exec before a job), a
+parse error located at the `exec`, with and without taint. A list's or a
+function job's `exec` is unchanged (55.219). Because the parser cannot
+classify names, `exec echo hi &` and `exec f &` draw SB4086 too. The
+refusal precedes the structural batch, so in a function a capture reaches,
+a lone `exec PROGRAM &` draws SB4086 alone, and cap.115 replaces cap.104.
+A list job's `exec` there still draws SB5118 and SB5119 (cap.116).
+
+Evidence, native and C:
+- 55.211: exec-startup errno, exit 127. 55.212: nonzero exit unreported,
+  wait for any job, the command's own stderr. 55.213: `$!` is the
+  command's self-reported pid, and signalling it ends the command (143).
+- 55.214: one completed clone, whose child execs the command.
+- 55.215 and 55.216: prompt EOF for a function's reader and the program's
+  own (`bug-job-redirect-holds-displaced-descriptor`, external half).
+- 55.220: arguments, redirects, a `-` mark, and a redirect target whose
+  subscript runs an integer function with its own job in the child.
+- 55.218: SB4086, plain, redirected, marked and in bodies. bgfork.1 still
+  pins the launch fork's DD130 fatality. Probes: a redirect failure's
+  report and status are unchanged, and a child whose exec fails runs
+  neither EXIT nor ERR.
+- Retired: 55.16, 55.128, bgfork.4, cap.104 and ex.58. New: 55.211-55.220,
+  cap.115, cap.116 and ex.64.

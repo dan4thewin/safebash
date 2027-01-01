@@ -1,4 +1,4 @@
-exec printf 'resolved:%s\n' target &
+/bin/true && exec printf 'resolved:%s\n' target &
 int child=$!
 int reaped=$(wait $child)
 int outcome=$(waitstatus)

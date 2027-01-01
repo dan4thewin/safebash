@@ -47,6 +47,8 @@ status: implemented
    forced kills. Construction failures close pipes and wait for already-started
    stages.
 8. Single-external background jobs exec directly; their pid names the command.
+   `exec` heading a whole job is redundant and refused (SB4086), whatever its
+   operand; a list's or a function job's `exec` still replaces that child.
    Explicit function jobs retain their own checked body and process identity.
    Reaping is optional and uses DD126's pid and separate child-status latch.
 9. Each fd-backed `echo`/`write` submits its complete output in one request,
@@ -950,12 +952,19 @@ an actual child's completion under the existing process-status rules.
 A successfully forked background process runs independently and
 can outlive the sash program. `wait` is optional.
 
-**Implementation pending:** `background-external-direct-exec` owns this
+~~**Implementation pending:** `background-external-direct-exec` owns this
 process-model change and its redundant-prefix refusal. They must land
 together: do not remove the current direct-PID spelling while ordinary
 jobs still have wrappers. The compiler still has the behavior recorded
 by the historical Q2 probes in `q-suppression-and-stage-residuals`.
-Journals 594 and 595 record the accepted policy, not an implementation.
+Journals 594 and 595 record the accepted policy, not an implementation.~~
+**Implemented together (journal 757, 2027-01-01).** A job that is one
+external command, `-`-marked or redirected, is exec'd by the job's child
+itself. The parser refuses `exec` heading a whole job with SB4086, pointing
+at the `exec` and advising `cmd &`. It cannot classify names, so `exec echo
+hi &` and `exec f &` are refused as well. A list's `exec` (`a && exec cmd &`)
+and an `exec` inside a function job still replace their child. Being a parse
+error, SB4086 pre-empts SB5118 and SB5119 on the same job.
 
 **Amended by DD#126 (2026-10-09).** `wait` no longer returns a status and is
 no longer subject to the implicit check: it is an int intrinsic yielding the
@@ -1252,12 +1261,13 @@ it would act on the child and be lost.
   B23); and `a && - b &`. The accepted 2026-11-08 rule in
   §Background processes makes a single external job exec directly, with
   `$!` naming its command. The old implicit wrapper and its automatic
-  failure diagnostic are being retired; an explicit function can retain
-  them. DG's 2026-11-09 follow-up rejects redundant direct `exec cmd &`;
-  write `cmd &`. This does not ban an otherwise legal `exec` inside a
-  function or multi-command body. A pipeline stage's child already
-  becomes its command, and the parent checks it, so `exec` there changes
-  nothing and `a | exec b` remains SB4022.
+  failure diagnostic are ~~being~~ retired (journal 757); an explicit
+  function can retain them. DG's 2026-11-09 follow-up rejects redundant
+  direct `exec cmd &` (SB4086); write `cmd &`. This does not ban an
+  otherwise legal `exec` inside a function or multi-command body. A
+  pipeline stage's child already becomes its command, and the parent
+  checks it, so `exec` there changes nothing and `a | exec b` remains
+  SB4022.
 
 **Who may read its status.** A job as a condition's last statement, or as a
 return producer, is SB4024: the consumer would act on a status the job never
@@ -1295,7 +1305,8 @@ an implicit check. A successfully exec'd command's later nonzero exit
 likewise produces no sash completion diagnostic. An explicit function
 wrapper retains its ordinary body checks. The old unmarked job's extra
 status line is historical implementation behavior, retained in Q2's
-evidence until `background-external-direct-exec` lands. F2
+evidence; ~~until `background-external-direct-exec` lands~~ journal 757
+removed it. F2
 (2026-10-28, batch-531 B20, journal 539) implemented background fork failure
 ~~as `fork: error N`, status 1, abort unless checked or suppressed, with `$!`
 set to -1.~~ DD130 now requires a fatal path instead, so no handling branch

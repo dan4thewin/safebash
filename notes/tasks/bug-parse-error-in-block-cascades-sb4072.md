@@ -330,3 +330,19 @@ same way, so it cascades like SB4083 in one-line and multi-line bodies:
 
 The new SB4084 specs assert their code and position, not the absence of
 SB4072.
+
+## SB4086, 2027-01-01 (journal 757)
+
+SB4086 (redundant `exec` before a job) ends its statement as the errors
+above do, so it cascades when a separator follows it inside a block:
+
+| Id | Program | Diagnostics |
+|---|---|---|
+| d1 | `fn f {` / `    exec /bin/echo hi &` / `}` / `f` | SB4086 2:5; SB4072 3:1 |
+| d2 | `if /bin/true {` / `    exec /bin/echo hi &` / `}` | SB4086 2:5; SB4072 3:1 |
+| d3 | `fn f { exec /bin/echo hi &; /bin/true }` / `f` | SB4086 1:8; SB4072 1:39 |
+| d4 | `fn f { exec /bin/echo hi & }` / `f` | SB4086 1:8 alone |
+| d5 | `fn f { exec /bin/echo hi & /bin/true }` / `f` | SB4086 1:8 alone |
+
+55.218 uses only one-line bodies like d4 and asserts exactly one error;
+its comment names this task for the multi-line form.
