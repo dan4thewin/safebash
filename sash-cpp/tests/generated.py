@@ -546,10 +546,10 @@ CASES = [
     ("tail-void", [], 7, None),
 ] + [
     ("exec-contexts", [route], 7, None)
-    for route in ("main", "function", "integer", "exit", "err")
+    for route in ("main", "function", "exit", "err")
 ] + [
     ("exec-failure", [route], 127 if route == "err" else 31, b"No such file or directory")
-    for route in ("main", "function", "integer", "exit", "err", "condition", "discard")
+    for route in ("main", "function", "exit", "err", "condition", "discard")
 ] + [
     ("exec-nul", [route], 31, b"contains NUL")
     for route in ("main", "stage", "job")

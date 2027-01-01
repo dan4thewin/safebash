@@ -361,21 +361,29 @@ fn substitution_value_calls(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
-    let Some(command) = producer.value_command() else {
+    let Some((command, head)) = in_place_command(producer, is_value_fn) else {
         return;
     };
-    let ExprKind::Literal(head) = &command.name.kind else {
-        return;
-    };
-    if !evaluates_args_in_place(head, is_value_fn) {
-        return;
-    }
     for arg in &command.args {
         walk_expr_value_calls(arg, is_value_fn, visit);
     }
     if is_value_fn(head) {
         visit(head);
     }
+}
+
+/// The command a `$( … )` runs where it stands, with its head — a value call
+/// or a value intrinsic ([`evaluates_args_in_place`]) — or `None` for a
+/// capture, whose producer runs inside it.
+pub(crate) fn in_place_command<'a>(
+    producer: &'a Producer,
+    is_value_fn: &dyn Fn(&str) -> bool,
+) -> Option<(&'a Command, &'a str)> {
+    let command = producer.value_command()?;
+    let ExprKind::Literal(head) = &command.name.kind else {
+        return None;
+    };
+    evaluates_args_in_place(head, is_value_fn).then_some((command, head.as_str()))
 }
 
 /// One node of [`walk_value_calls`]. `walk_expr_tree` supplies the descent

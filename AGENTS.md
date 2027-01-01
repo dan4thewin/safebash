@@ -140,7 +140,10 @@ on a consequential fork violates Decision authority.
   importing compiler internals. `sash-cpp/transpiler/README.md` defines its
   bounded capability manifest; adoption acceptance is tracked in journal 724.
   Its tests run from `sash-cpp/` (`mk -p 1 test`, `mk -p 1 slice-test`; see
-  `sash-cpp/AGENTS.md`) and are outside `mk test` and `mk gate`
+  `sash-cpp/AGENTS.md`) and are outside `mk test` and `mk gate`.
+  `slice-test` compiles `sash-cpp/tests/generated/*.sb` with the live
+  `sash`, so a new refusal or IR change can break it unseen; run it after
+  one (journal 756)
 - **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
   DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
   JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`

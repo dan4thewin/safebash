@@ -662,7 +662,11 @@ process-replacing `exec PROGRAM` in any function a capture or an integer
 function reaches, and in the integer function itself (SB5118, rule 7 and
 [DD58](../notes/decisions/DD58-int-function-capture.md) rule 10). Within
 that reach, only `$(exec f)`'s child may replace itself, because the parent
-collects its output.
+collects its output. The same search refuses a background job that can
+still write to an in-process capture (SB5119, rule 8): the capture reads
+its text when its producer finishes and does not wait for the job. A job
+redirected away from the capture (`>FILE`, `>&2`) is legal, and in
+`$(exec f)`'s child the pipe stays open until the job closes it.
 
 | Path | Transport |
 |---|---|

@@ -1,14 +1,15 @@
 title: "Bug: an in-process `$(f)` keeps a background job's text only if the job writes it before `f` returns"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-rt, sash]
 rc: blocker
 depends: []
 gates:
-  - "`$(f)`'s text no longer depends on scheduling when `f`, or a stage or function it reaches, starts a job whose fd 1 is the capture: it is collected in every run, or the program is refused, as DG rules (see the fork)"
-  - "the probes below give one answer each, in native and C, and `$(f)` agrees with `$(exec f)` wherever both compile"
-  - "a job whose fd 1 is redirected away does not delay `$(f)`, and the parent's `wait` and `$!` still find a job `$(f)` started (j7)"
+  - "a background job that can still write to an in-process capture's fd 1, in any function the capture reaches through its producer or its operands' value calls, gets a located SB5119 at the job naming the capture's position and the shortest call chain, whether or not anything waits, in native, C and `--emit-ir`, with and without taint (DG 2027-01-01, DD139 rule 8; cap.110-112, and cap.92 now refused)"
+  - "a job redirected away from the capture, a job in an integer function no capture reaches, and `$(exec f)`'s call and operands still compile and run, and `$(exec f)` collects what its child's job writes late (cap.113, cap.114, cap.92)"
+  - "a redirected job does not delay `$(f)`, and the parent's `wait` reaps a job `$(f)` started (cap.99, cap.113)"
 
 ## What
 
@@ -73,3 +74,27 @@ The AI recommends 1: the language is unchanged, and `$(f)` and
 `blocker`, under journal 748's criterion that a silently wrong result on a
 plausible program is one. A Bash user's `fn par { t1 & t2 }` with
 `x=$(par)` relies on the capture's wait. This placement is the AI's.
+
+## Done, 2027-01-01 (journal 756)
+
+DG chose option 2 on 2027-01-01 ("2"). SB5119 shares SB5118's search in
+`sash/src/validate/exec_reach.rs`, so reach is structural: a middle stage,
+a job, a redirected call or a branch that never runs cannot hide a job.
+Whether a job can still write to the capture is judged by SB4075's walker
+from the capture's fd 1. DD139's job ruling records the AI's readings for
+veto. j1, j4, j5, j7, j8 and j9 are each refused with one SB5119. The
+runtime is unchanged.
+
+The first gate originally also covered a job that reaches the capture
+through another descriptor: `cmd >&2 &` under `$(f 2>&1)`, an `exec 3>&1`
+alias, or `>/dev/stdout`. SB5119 cannot see those, and their text is still
+lost.
+[bug-sb5119-misses-aliased-capture-descriptors](bug-sb5119-misses-aliased-capture-descriptors.md)
+owns them, with a fork for DG, so the gates above are narrowed to what
+landed. Probing them found that reopening `/dev/stdout` truncates the
+capture even without a job:
+[bug-dev-stdout-truncates-capture](bug-dev-stdout-truncates-capture.md).
+
+The original third gate also named `$!`, which cannot name a job `$(f)`
+started: SB5094 makes it readable only right after the statement that
+starts the job. `wait` reaps the job (cap.99).

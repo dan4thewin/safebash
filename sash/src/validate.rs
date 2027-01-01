@@ -88,7 +88,9 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     // SB5071 (DD#86): a `fn` definition is legal only at the top level.
     check_fn_placement(program, &mut diags);
     // SB5118 (DD#139 rule 7, DD#58): no process-replacing `exec` in a function
-    // a capture or an integer function reaches.
+    // a capture or an integer function reaches. SB5119 (DD#139 rule 8): no
+    // background job that still holds the capture in a function a capture
+    // reaches.
     diags.extend(exec_reach::check(program));
     // SB5072 (DD#86): a `const` binding inside a loop body.
     check_const_in_loop(&blocks, &mut diags);

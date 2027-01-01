@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=223
+plan=228
 echo "1..$plan" >&3
 
 set +e
@@ -1327,17 +1327,28 @@ fn g { str i=$(exec h); echo "outer[${i:!}]" }
 str o=$(g)
 echo "$o"'; chk cap.91
 
-# cap.92 A background job disqualifies a buffered capture. Before this
+# cap.92 A background job disqualified a buffered capture. Before that
 # change `$(g)` was buffered, and the job wrote `hi` into its own copy of
-# the buffer, so the capture lost it and printed `[after]`.
-cap_runs '[hi
-after]' 'fn f { echo hi }
+# the buffer, so the capture lost it and printed `[after]`. A job that holds
+# an in-process capture is now refused, even one its function waits for
+# (SB5119, cap.110), and `$(exec g)` collects the same text through its pipe.
+cap_refused ':3:3: error [SB5119] this background job is reached from the capture at 7:3 — ' \
+    'fn f { echo hi }
 fn g {
   f &
   - wait
   echo after
 }
 x=$(g)
+echo "[${x:!}]"' \
+    && cap_runs '[hi
+after]' 'fn f { echo hi }
+fn g {
+  f &
+  - wait
+  echo after
+}
+x=$(exec g)
 echo "[${x:!}]"'; chk cap.92
 
 # cap.93 The parent drains the pipe before it reaps the child, so output
@@ -1439,7 +1450,8 @@ echo survived'; chk cap.98
 
 # cap.99 A job the child starts belongs to the child, so the parent's
 # `wait` finds none. The in-process `$(f)` starts the job in the parent,
-# whose `wait` reaps it. Whether the child waits for its jobs before it
+# whose `wait` reaps it; that job is redirected away from the capture, as
+# SB5119 requires (cap.110). Whether the child waits for its jobs before it
 # exits is not pinned: the job here writes nothing.
 cap_runs '[hi] w=-1' 'fn f {
   /bin/true &
@@ -1449,7 +1461,7 @@ str t=$(exec f)
 int w=$(wait)
 echo "[${t:!}] w=$w"' \
     && cap_runs '[hi] w=1' 'fn f {
-  /bin/true &
+  /bin/true >/dev/null &
   echo hi
 }
 str t=$(f)
@@ -1477,13 +1489,15 @@ cap_reached() {
 # cap.36, which pinned only that the program ended at the exec: `before`
 # printed and `hi` stayed in the capture that never completed. An `exec`
 # written as a background job is refused too, though it would replace only
-# the job. The advice isolates the call, keeping the producer's own `-`.
+# the job; this one's output is redirected, or SB5119 would refuse the job
+# as well (cap.110). The advice isolates the call, keeping the producer's
+# own `-`.
 cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`' \
     'fn f { exec /bin/echo hi }
 echo before
 str x=$(f)
 echo "after [${x:!}]"' \
-    'fn f { exec /bin/echo hi & }
+    'fn f { exec /bin/echo hi >/dev/null & }
 echo before
 str x=$(f)
 echo "after [${x:!}]"' \
@@ -1496,13 +1510,13 @@ str x=$(- f 2>/dev/null)
 echo "[${x:!}]"'; chk cap.104
 
 # cap.105 Nor may any function it reaches, by a call written anywhere:
-# plainly, as a pipeline stage, as a background job, under a redirect, in a
-# loop or in a branch. The chain names the calls, and the advice isolates
-# the captured one.
+# plainly, as a pipeline stage, as a background job (redirected, or SB5119
+# would refuse the job itself), under a redirect, in a loop or in a branch.
+# The chain names the calls, and the advice isolates the captured one.
 cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 (`g` → `f`) — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec g …)`' \
     "$(cap_reached 'fn g { f }')" \
     "$(cap_reached 'fn g { f | /bin/cat }')" \
-    "$(cap_reached 'fn g { f & - wait }')" \
+    "$(cap_reached 'fn g { f >&2 & - wait }')" \
     "$(cap_reached 'fn g { f > /dev/null }')" \
     "$(cap_reached 'fn g { for w in a b { echo "$w"; f } }')" \
     "$(cap_reached 'fn g { if /bin/true { f } }')"; chk cap.105
@@ -1612,6 +1626,153 @@ f & - wait
 echo between
 f
 echo unreached'; chk cap.109
+
+# ── SB5119: no job holding the capture in a function a capture reaches
+# (DD#139 rule 8; journal 756) ─────────────────────────────────────────
+# An in-process `$(f)` reads its text when `f` returns, without waiting for
+# a job `f` started, so what the job wrote to the capture after that was
+# lost, and which text came back depended on scheduling. A job is refused in
+# any function a capture reaches, by SB5118's structural reach, unless its
+# redirects leave it no descriptor that holds the capture, judged as SB4075
+# judges a producer. A `wait` does not excuse it (cap.92). `$(exec f …)`
+# collects the text, because its pipe stays open until the job closes it.
+
+# job_lost: the reason and the first advice, common to every refusal.
+job_lost=" — a capture reads its text when its producer finishes, without waiting for the job, so what the job writes after that is lost (DD#139). Redirect the job's output away from the capture (\`>FILE\`, \`>&2\`)"
+
+# job_in F [DEF]: a program whose `$(f)` runs F, a one-line definition of
+# `f`, with DEF after it.
+job_in() {
+    printf '%s\n' "$1" 'str x=$(f)' 'echo "[${x:!}]"' "${@:2}"
+}
+
+# job_reached G: a program whose `$(g)` reaches `f`'s job through G, a
+# one-line definition of `g`.
+job_reached() {
+    printf '%s\n' 'fn f { /bin/echo hi & }' "$1" 'str x=$(g)' 'echo "[${x:!}]"'
+}
+
+# cap.110 A captured function may not start a job that holds the capture:
+# an external, a function, a builtin or a list. A pipeline's job is judged
+# by its last stage, and its descriptors in the order they are written, so
+# stderr joined to the capture before stdout leaves still holds it. The
+# advice isolates the call.
+cap_refused ":1:8: error [SB5119] this background job is reached from the capture at 2:7$job_lost, or isolate the call as \`\$(exec f …)\`, which collects it" \
+    "$(job_in 'fn f { /bin/echo hi & }')" \
+    "$(job_in 'fn f { e & }' 'fn e { echo hi }')" \
+    "$(job_in 'fn f { echo hi & }')" \
+    "$(job_in 'fn f { /bin/true && /bin/echo hi & }')" \
+    "$(job_in 'fn f { /bin/echo hi >/dev/null | /bin/cat & }')" \
+    "$(job_in 'fn f { /bin/echo hi 2>&1 >/dev/null & }')"; chk cap.110
+
+# cap.111 Nor may any function it reaches start one, by a call written
+# anywhere: plainly, as a pipeline stage, in a branch or in a loop. The
+# chain names the calls, and the advice isolates the captured one. A
+# pipeline producer's stages cannot be isolated one at a time, so it has
+# no such advice.
+cap_refused ":1:8: error [SB5119] this background job is reached from the capture at 3:7 (\`g\` → \`f\`)$job_lost, or isolate the call as \`\$(exec g …)\`, which collects it" \
+    "$(job_reached 'fn g { f }')" \
+    "$(job_reached 'fn g { /bin/true | f }')" \
+    "$(job_reached 'fn g { if /bin/true { f } }')" \
+    "$(job_reached 'fn g { for w in a b { echo "$w"; f } }')" \
+    && cap_refused ":1:8: error [SB5119] this background job is reached from the capture at 3:7 (\`g\` → \`f\`)$job_lost" \
+    'fn f { /bin/echo hi & }
+fn g { f }
+str x=$(/bin/echo a | g)
+echo "[${x:!}]"' \
+    && [[ $err == *'(`>FILE`, `>&2`)' ]]; chk cap.111
+
+# cap.112 An integer function counts where a capture reaches it: called by
+# a captured function, by value or in arithmetic, or in the capture's own
+# words, which run in process.
+cap_refused ":2:3: error [SB5119] this background job is reached from the capture at 9:7 (\`f\` → \`g\`)$job_lost, or isolate the call as \`\$(exec f …)\`, which collects it" \
+    'fn g -> int {
+  /bin/echo x &
+  return 1
+}
+fn f {
+  int n=$(( (g) ))
+  echo "$n"
+}
+str x=$(f)
+echo "[${x:!}]"' \
+    'fn g -> int {
+  /bin/echo x &
+  return 1
+}
+fn f {
+  int n=$(g)
+  echo "$n"
+}
+str x=$(f)
+echo "[${x:!}]"' \
+    && cap_refused ":2:3: error [SB5119] this background job is reached from the capture at 6:7$job_lost" \
+    'fn g -> int {
+  /bin/echo x &
+  return 1
+}
+fn f { echo "<$1>" }
+str x=$(f $(( (g) )))
+echo "[${x:!}]"'; chk cap.112
+
+# cap.113 What stays legal in a captured function: a job whose redirects
+# leave it no descriptor holding the capture, sent to a file or
+# `/dev/null`, onto stderr, or through a pipeline whose last stage is
+# redirected. Text sent to a file comes back once the function waits for
+# the job and reads the file.
+cap_runs '[hi]' 'fn f {
+  /bin/echo hi >j.log &
+  - wait
+  /bin/cat j.log
+}
+str x=$(f)
+echo "[${x:!}]"' \
+    && { run_sash 'fn f {
+  /bin/echo one >/dev/null &
+  /bin/echo two >&2 &
+  /bin/echo three >/dev/null 2>&1 &
+  /bin/echo four | /bin/cat >/dev/null &
+  while (( (wait) > 0 )) { : }
+  echo ok
+}
+str x=$(f)
+echo "[${x:!}]"'
+    [[ $rc = 0 && $out = '[ok]' && $rerr = two ]]; }; chk cap.113
+
+# cap.114 An integer function no capture reaches may start a job, which
+# writes where the program does. `$(exec f …)`'s child may start one that
+# holds its pipe: the pipe stays open until the job closes it, so what the
+# job writes after `f` returns is collected, and so is what a job started
+# by a value call among the call's words writes, since those run in the
+# child too.
+cap_runs 'x
+1' 'fn g -> int {
+  /bin/echo x &
+  - wait
+  return 1
+}
+int n=$(g)
+echo "$n"' \
+    && cap_runs '[early
+late]' 'fn f {
+  echo early
+  g &
+}
+fn g {
+  /bin/sleep 0.2
+  echo late
+}
+str x=$(exec f)
+echo "[${x:!}]"' \
+    && cap_runs '[x
+<1>]' 'fn g -> int {
+  /bin/echo x &
+  - wait
+  return 1
+}
+fn f { echo "<$1>" }
+str x=$(exec f $(( (g) )))
+echo "[${x:!}]"'; chk cap.114
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The
 # quoted path's parser was declared `-> Vec<Statement>`, so it had no way to

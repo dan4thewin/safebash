@@ -79,6 +79,18 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
    same way, for their own reason (DD58 rule 10). A capture headed by `exec`
    whose operand is not a user function is rejected; capture the external
    command directly.
+8. A background job that can still write to the capture is rejected
+   (SB5119) in every function an in-process capture reaches, through its
+   producer or the value calls among its operands, by rule 7's structural
+   reach (DG, 2027-01-01). The capture reads its text when its producer
+   finishes, without waiting for the job, so what the job wrote afterwards
+   would be lost. A `wait` does not excuse it. The job's own redirects
+   decide, judged as SB4075 judges whether a producer can write to its
+   capture: `>FILE` and `>&2` let it run; `2>&1 >/dev/null` does not. As in
+   rule 7, `$(exec f)`'s call and its operands are exempt, because the
+   child's pipe stays open until the job closes it, and a capture inside
+   that child is judged on its own. Integer functions count only where a
+   capture reaches them.
 
 ---
 
@@ -110,6 +122,12 @@ pending.**~~
   `sash/src/validate/exec_reach.rs` walks the call graph from every capture
   and integer function; see
   [DG's reachability ruling](#dgs-reachability-ruling-2027-01-01).
+- [`bug-capture-loses-unwaited-job-text`](../tasks/bug-capture-loses-unwaited-job-text.md)
+  implemented rule 8 as SB5119, sharing SB5118's search
+  ([journal 756](../journal/756-no-job-holds-a-reached-capture.md)); see
+  [DG's job ruling](#dgs-job-ruling-2027-01-01).
+  [`bug-sb5119-misses-aliased-capture-descriptors`](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
+  owns the jobs it cannot see.
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
   the converter. Until it lands, the compiler refuses the converter's
   output for a capture body that is not one producer.
@@ -283,7 +301,9 @@ text needs an attest before use.
   hold one it should not:
   [bug-job-redirect-holds-displaced-descriptor](../tasks/bug-job-redirect-holds-displaced-descriptor.md).)
   Waiting would delay every such capture by its slowest job, even one that
-  holds nothing.
+  holds nothing. An in-process `$(f)`, by contrast, reads its text when `f`
+  returns, so rule 8 refuses a job there that holds the capture (SB5119),
+  and `$(exec f)` is the isolation its advice names.
 - **Non-function operands.** `$(exec /bin/echo hi)` and `$(exec
   >/dev/null)` are rejected; capture the external directly.
 
@@ -486,6 +506,49 @@ it replaces only a child. Where the captured call is the producer's whole
 command, it advises isolating it, keeping a `-`: `$(- exec f …)`.
 cap.104-109 pin it; cap.104 replaces cap.36.
 
+## DG's job ruling, 2027-01-01
+
+Probing SB5118 found that an in-process `$(f)` loses what a job `f` started
+writes after `f` returns. The capture reads its memfd then, without waiting
+for the job, so the text depended on scheduling
+([bug-capture-loses-unwaited-job-text](../tasks/bug-capture-loses-unwaited-job-text.md)).
+The AI offered three repairs: collect every job's text with a new transport,
+as bash and `$(exec f)` do; refuse an unredirected job wherever an
+in-process capture reaches, in SB5118's structural framing; or refuse every
+job there. It recommended the first. DG chose the second: "2". That also
+refuses cap.92's waited shape, which had worked.
+
+The AI's readings, reported for veto with the implementation (journal 756):
+- "Unredirected" means that the job can still write to the capture, judged
+  by SB4075's walker from the capture's fd 1. A pipeline job is judged by
+  its last stage, and descriptors in the order written, so
+  `2>&1 >/dev/null` still holds the capture. A list job and `(( … )) &` are
+  refused without looking inside.
+- Reach is SB5118's, so a job counts wherever its function is reached: as a
+  middle stage, under a redirected call such as `f >/dev/null`, or in a
+  branch that never runs.
+- Integer functions count only where a capture reaches them. Unlike an
+  `exec`, a job in one called outside any capture writes where the program
+  does (cap.114).
+- A capture's own operands run in this process with the capture in place,
+  so a value call among them is reached (cap.112). `$(exec f …)`'s operands
+  run in its child and are exempt, with the call.
+- `exec PROGRAM &` in a reached function draws both SB5118 and SB5119.
+
+SB5119 shares SB5118's search in `sash/src/validate/exec_reach.rs`. It is
+located at the job, names the capture's position and the shortest call
+chain, and advises a redirect (`>FILE`, `>&2`). Where the captured call is
+the producer's whole command, it also advises isolating it as
+`$(exec f …)`. cap.110-114 pin it. cap.92 became a refusal, and cap.99,
+cap.104 and cap.105 redirect their jobs.
+
+The walker starts from fd 1, so it misses a job that reaches the capture
+through another descriptor: under `$(f 2>&1)`, through an `exec 3>&1`
+alias, or by `>/dev/stdout`.
+[bug-sb5119-misses-aliased-capture-descriptors](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
+owns that, with a FLAG for DG. The over-refusals above are the structural
+framing's cost, as with SB5118.
+
 ## Measurement
 
 Measured on 2026-12-12/13 at `755ab7be`, with the real CLI in both backends;
@@ -580,6 +643,9 @@ New:
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md)
 - [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md),
   done (journal 716)
+- [`bug-capture-loses-unwaited-job-text`](../tasks/bug-capture-loses-unwaited-job-text.md),
+  done ([journal 756](../journal/756-no-job-holds-a-reached-capture.md))
+- [`bug-sb5119-misses-aliased-capture-descriptors`](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
 
 Closed as superseded:
 - `reject-anonymous-capture-status-returns`

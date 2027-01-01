@@ -14,11 +14,12 @@ fn in_job {
 }
 fn ordered_output {
     /usr/bin/printf 'first\n'
-    later &
+    later >later.txt &
     int taken=$(wait)
     if (( taken <= 0 )) {
         fail 91
     }
+    /bin/cat later.txt
     /usr/bin/printf 'last\n\n'
 }
 str text=$(ordered_output)
