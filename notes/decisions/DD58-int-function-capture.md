@@ -39,6 +39,11 @@ status: implemented
    - The operands are integers. They bind a DD141 named callee's parameters
      directly, without a string round trip, and cannot feed a `str`
      parameter (SB4030, DD141 rule 7).
+10. An integer function may not run a process-replacing `exec PROGRAM`, nor
+    may any function it reaches, since it could then never return its
+    integer (SB5118, DG 2027-01-01). A call counts wherever it is written.
+    fd-only `exec` is unaffected, and so is the forked child of a
+    `$(exec g)` the function writes (DD139 rule 7).
 
 ---
 
@@ -166,8 +171,14 @@ that a stdout capture `$(f)` runs (DD139), just as it
 does to other helpers. A direct integer-value call is not such a ~~body~~ capture;
 `$(f)` and arithmetic call syntax keep their uniform semantics, including
 the result-kind rule through redirects. This is not a punctuation-based
-ban on `$()`. Enforcement of the `exec` rejection belongs to
-`q-exec-in-capture`.
+ban on `$()`. ~~Enforcement of the `exec` rejection belongs to
+`q-exec-in-capture`.~~ Since 2027-01-01 rule 10 refuses process
+replacement in every integer function and in everything it reaches,
+whichever spelling calls it, so that distinction no longer decides it.
+`q-exec-in-capture` enforces both rules as SB5118 (journal 755). The
+question of whether `exec` ends an integer function's returning path
+(`q-exec-terminates-integer-function`) is moot: no integer function can
+hold one.
 
 To capture that output, use a non-integer wrapper that explicitly discards
 the integer, for example `fn output_f { - f }` followed by `$(output_f)`.

@@ -37,10 +37,11 @@ status: accepted
    reserve distinct names rather than assume a private prefix (DD#125).
 8. A capture holds one producer and has no context of its own (DD139).
    `$(f)` runs `f` in this process, and its legal writes persist under
-   rule 1. Process-replacing `exec` is rejected in `$(f)` and in every
-   function it calls; ordinary externals and fd-only `exec` retain their
-   contracts there. `$(exec f)` isolates one call in a forked child, where
-   `f` and its callees may `exec`.
+   rule 1. Process-replacing `exec` is rejected (SB5118) in every function
+   a capture reaches, and in every integer function and function it
+   reaches (DD58 rule 10); ordinary externals and fd-only `exec` retain
+   their contracts there. `$(exec f)` isolates one call in a forked child,
+   where `f` and its callees may `exec`.
    Direct integer calls and intrinsic getters keep their value contracts.
 9. Evaluate reached words and their components left-to-right and retain
    earlier values before later effects. Unreached lazy operands do not run.
@@ -831,7 +832,11 @@ that every particular process arrangement would lose the captured output.
 that DD's FLAG F2.~~ DG allowed it in `$(exec f)`'s forked child on
 2026-12-13 (DD139 rule 7): the parent, not the replaced child, collects the
 output. The other forked child bodies, such as a function stage of a
-pipeline producer, still provide no exception.
+pipeline producer, still provide no exception. DG restated the rule on
+2027-01-01 as reachability, a footgun guard rather than a proof about
+program flow: "exec must never appear in a function reached through
+capture". A call counts wherever it is written, a background job's
+included (DD139's reachability ruling).
 
 The distinction is the **source command**, not the `execve` syscall.
 Ordinary external commands inside captures remain legal: their execution
@@ -849,11 +854,16 @@ Apply the semantic body/value distinction, not a test for `$()` punctuation.
 A direct DD58 integer-value call is not a stdout-capture body merely
 because it is written `$(f)` rather than as an arithmetic call; redirects
 do not change its result kind. An integer helper called *inside* a stdout
-capture is still subject to the body's `exec` restriction.
+capture is still subject to the body's `exec` restriction. Since
+2027-01-01 the distinction no longer decides whether an integer function
+may `exec`: DG ruled that it may not, nor may anything it reaches, since it
+could never return its integer (DD58 rule 10).
 
-**Accepted, implementation pending** in `q-exec-in-capture`, retained as
-an open P3 implementation bug. Journal 587 records the decision. Existing
-acceptance of the process-replacing forms is a gap, not an exception.
+~~**Accepted, implementation pending** in `q-exec-in-capture`, retained as
+an open P3 implementation bug.~~ **Implemented** as SB5118 by
+`q-exec-in-capture` ([journal 755](../journal/755-no-exec-where-a-capture-reaches.md)).
+Journal 587 records the decision. ~~Existing
+acceptance of the process-replacing forms is a gap, not an exception.~~
 
 ### The IR contract this establishes
 

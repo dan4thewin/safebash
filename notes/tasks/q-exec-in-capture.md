@@ -1,15 +1,17 @@
 title: "Reject process-replacing exec inside stdout captures"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
 rc: blocker
 depends: []
 gates:
-  - "Direct and transitive exec PROGRAM in stdout-capture bodies receive a located compile-time refusal in native and C, independently of taint switches"
-  - "Capture placement, conditional paths, wrappers, nested captures and forked child bodies cannot bypass the prohibition. The one exception is `$(exec f)`'s forked child (DD139 rule 7, DG 2026-12-13), owned by capture-exec-fork; a capture inside that child, and a function stage of a capture's pipeline producer, still refuse"
-  - "Ordinary external captures, fd-only exec, exec outside captures and DD58's direct integer-value-call contracts are preserved"
-  - "Changed cap.36 contracts use fresh global ids (enforce-capture-single-producer retired cap.35 as cap.37); focused before/reversion evidence and a full gate pass with measured predictions"
+  - "A process-replacing `exec PROGRAM` in any function a capture reaches gets a located SB5118 at the `exec`, naming the capture's position and the shortest call chain, in native, C and `--emit-ir`, with and without taint (cap.104-106)"
+  - "The same holds in an integer function and in any function it reaches, for the integer reason (DD58 rule 10, DG 2027-01-01), whether it is called in arithmetic or as `$(h)` (cap.107)"
+  - "Reachability is structural: a pipeline stage, a background job, a redirect, a loop or a branch cannot hide the call; captures in handlers, in functions, beside and among an isolated call's operands are each judged (cap.105, cap.108)"
+  - "`$(exec f)`'s call is exempt, including through a background job in its child and from an integer function; fd-only `exec` and `exec` in functions nothing reaches are preserved (cap.109, cap.86, cap.97)"
+  - "cap.36 is retired as cap.104; before/reversion evidence and a full gate pass with measured predictions"
 
 ## Decision settled; enforcement pending
 
@@ -201,3 +203,26 @@ and C. `fn quiet { exec 2>/dev/null; echo hi }` with `str t=$(quiet)`
 prints `[hi]` through `${t:!}`, and a later `- /bin/ls /nonexistent-zz`
 writes nothing to stderr. Gate 3 can cite it. Its isolated half shows the
 same redirect staying inside `$(exec quiet)`'s child.
+
+## Done, 2027-01-01 (journal 755)
+
+DG restated the rule as reachability on 2027-01-01: "exec must never
+appear in a function reached through capture", a footgun guard rather than
+a proof about program flow. He added that an integer function must not
+`exec` either, since it could never return its integer, and confirmed that
+the redirection form and the explicit fork stay. DD139's reachability
+ruling records the AI's readings for veto.
+
+SB5118 (`sash/src/validate/exec_reach.rs`) runs in the structural batch.
+Every capture that is not `$(exec f)`'s own call, and every integer
+function, is a root. A breadth-first walk over call sites, written
+anywhere, finds the shortest chain to each `exec PROGRAM`. The diagnostic
+is located at the `exec`. Where the captured call is the producer's whole
+command, it advises `$(exec f …)`, keeping a `-`: `$(- exec f …)` (cap.79).
+
+cap.104-108 are red on the pre-change binary and under a stub that returns
+no diagnostics, and cap.109's controls stay green under both. cap.104
+replaces cap.36. The integer half of
+[q-exec-terminates-integer-function](q-exec-terminates-integer-function.md)
+is moot, but its question survives for predicate functions; that task
+records the finding.

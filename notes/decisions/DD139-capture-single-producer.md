@@ -67,14 +67,18 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
      `wait` never see it.
    - EXIT and ERR never run in the child (DD128).
    - Integer functions are rejected.
-7. Process-replacing `exec PROGRAM` stays rejected in every function a
-   capture's producer calls, directly or transitively, including a pipeline
-   producer's stages (DD86, 2026-11-08). The exception is `$(exec f)`: in its
-   forked child, `f` and its callees may `exec`, because the parent, not the
-   replaced child, collects the output (DG, 2026-12-13). A capture inside
-   that child is judged on its own: `$(g)` there still rejects `exec` in `g`
-   and its callees. A capture headed by `exec` whose operand is not a user
-   function is rejected; capture the external command directly.
+7. Process-replacing `exec PROGRAM` is rejected (SB5118) in every function
+   a capture's producer reaches (DD86, 2026-11-08; DG, 2027-01-01). A call
+   counts wherever it is written, including a pipeline producer's stages, a
+   background job and a branch that never runs. The exception is
+   `$(exec f)`'s call: in its forked child, `f` and its callees may `exec`,
+   because the parent, not the replaced child, collects the output (DG,
+   2026-12-13). A capture inside that child, or among that call's operands,
+   is judged on its own: `$(g)` there still rejects `exec` in `g` and its
+   callees. fd-only `exec` is unaffected. Integer functions are refused the
+   same way, for their own reason (DD58 rule 10). A capture headed by `exec`
+   whose operand is not a user function is rejected; capture the external
+   command directly.
 
 ---
 
@@ -82,9 +86,10 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
 
 ~~**Accepted. Rules 1-5 and rule 7's non-function refusal are implemented;
 rule 6 and the rest of rule 7 are pending.**~~
-**Accepted. Rules 1-6, rule 7's non-function refusal and its allowance in
+~~**Accepted. Rules 1-6, rule 7's non-function refusal and its allowance in
 `$(exec f)`'s child are implemented; rule 7's transitive refusal is
-pending.**
+pending.**~~
+**Accepted and implemented.**
 - [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
   implemented rules 1-5 and rule 7's refusal of an `exec`-headed capture
   whose operand is not a user function
@@ -99,8 +104,12 @@ pending.**
   lands, `$(exec f)` draws SB5011 ("`exec` target 'f' not found"), so no
   program depends on the spelling.~~ Since JSON IR version 11, the
   `isolated_captures` fact lists each `$(exec f)`.
-- [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
-  transitive refusal in `$(f)` and its callees.
+- [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) ~~keeps~~
+  implemented rule 7's transitive refusal, and DD58 rule 10's, as SB5118
+  ([journal 755](../journal/755-no-exec-where-a-capture-reaches.md)).
+  `sash/src/validate/exec_reach.rs` walks the call graph from every capture
+  and integer function; see
+  [DG's reachability ruling](#dgs-reachability-ruling-2027-01-01).
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
   the converter. Until it lands, the compiler refuses the converter's
   output for a capture body that is not one producer.
@@ -140,6 +149,14 @@ conversation, the spec conversions DG asked for and their measurements.
   the status is produced; F2 allow; F3 reject; F4 always exec, with comment
   on exec vs no exec; F5 by meaning" (2026-12-13; see
   [DG's rulings](#dgs-rulings-on-the-flags-2026-12-13)).
+- "this is about preventing a footgun, rather than proving facts about
+  program flow. Can we simplify this to "exec must never appear in a
+  function reached through capture"? It also seems to me that an
+  int-returning function must not exec either - doing so means it could
+  never return an int." (2027-01-01)
+- "I did mean the process-replacing form; the redirection form and the
+  explicit fork are still needed" (2027-01-01; see
+  [DG's reachability ruling](#dgs-reachability-ruling-2027-01-01)).
 
 ## Why
 
@@ -396,9 +413,12 @@ exec vs no exec; F5 by meaning".
   alone, as ruled. A function stage of a pipeline producer stays refused
   under 11-08's "forked child bodies" clause, although F2's reason applies
   to it equally. Every function stage forks (DD122 rule 4); with `g` ending
-  in `exec /bin/echo replaced`, `$(/bin/echo hi | g)` captures both lines
-  today. Extending the allowance later would relax a refusal and break no
-  program.
+  in `exec /bin/echo replaced`, `$(/bin/echo hi | g)` ~~captures both lines
+  today~~ captured both lines until SB5118. ~~Extending the allowance later
+  would relax a refusal and break no program.~~ DG's
+  [reachability ruling](#dgs-reachability-ruling-2027-01-01) settles it: the
+  refusal guards a footgun and is structural, so the stage stays refused
+  (cap.106).
 - **F3, integer functions under `exec`: rejected.** The `fn out { - f }`
   wrapper captures an integer function's stdout.
 - **F4, the converter's default: always `$(exec f)`, with a comment.** It is
@@ -432,6 +452,39 @@ refuses each shape with a located diagnostic that names the repair; one
 conversion then gives every later pass a one-producer type. The
 anonymous-body machinery is deleted rather than guarded, and the IR moves
 to version 10.
+
+## DG's reachability ruling, 2027-01-01
+
+The release-candidate review reopened rule 7's transitive refusal, which
+the 11-08 ruling had framed as following the capture's body through calls.
+DG restated it as reachability, a guard against a footgun rather than a
+proof about program flow, and added integer functions, whose integer a
+replacement would never return (DD58 rule 10). He then confirmed that only
+the process-replacing form is meant: "the redirection form and the explicit
+fork are still needed".
+
+The AI's readings, reported for veto with the implementation (journal 755):
+- "The explicit fork" is `$(exec f)`, so F2's allowance stands (cap.86).
+  Its call is not an edge. A capture written among its operands is not that
+  call, and is judged on its own.
+- Reachability is structural: a call counts wherever it is written. That
+  covers a function stage of a pipeline producer (F2's reading above) and
+  a background job. Both fork, so their `exec` would replace only a child,
+  as in F2; the footgun framing refuses them anyway, as it does an
+  `exec PROGRAM &` written in a reached function.
+- Integer functions are roots in their own right, so an arithmetic call
+  needs no edge. `$(( (h) ))` and `int n=$(h)` are refused alike, and a
+  capture of the integer does not add the capture reason.
+- `exec` directly in a top-level, EXIT or ERR list is not in a function, so
+  neither rule reaches it.
+
+SB5118 (`sash/src/validate/exec_reach.rs`) runs in the structural batch. It
+is located at the `exec`, names the capture's position or the integer
+function, and shows the shortest call chain. It names what reaches the
+`exec` rather than what the `exec` would replace, since along a forked edge
+it replaces only a child. Where the captured call is the producer's whole
+command, it advises isolating it, keeping a `-`: `$(- exec f …)`.
+cap.104-109 pin it; cap.104 replaces cap.36.
 
 ## Measurement
 
@@ -506,7 +559,8 @@ journal 714 has the method.
   refusal, so those specs are enforcement subjects. `jir.19` pins the IR's
   `capture` scope owner (`docs/IR.md`, DD104), which becomes vacant.
   Journal 716 retired `cap.35` as `cap.37`, which pins SB5113 at the
-  `exec` operand; `cap.36` stays with `q-exec-in-capture`. `jir.21`
+  `exec` operand; `cap.36` ~~stays with~~ was retired by
+  `q-exec-in-capture` as `cap.104` (journal 755). `jir.21`
   replaces `jir.19`: the function `third` now owns `item`.
 - **Related findings.**
   - `$(! :)` is tainted, because a one-stage `!` pipeline takes the forked
@@ -533,7 +587,8 @@ Closed as superseded:
   the same bodies in functions and reader loops compile.
 
 Annotated, with their surviving scope noted:
-- `q-exec-in-capture`
+- `q-exec-in-capture`, since done
+  ([journal 755](../journal/755-no-exec-where-a-capture-reaches.md))
 - `bug-sb5012-sb5094-nested-body-flow`
 - `bug-splat-check-skips-capture-bodies`
 - `diag-introduced-nowhere-in-another-scope`

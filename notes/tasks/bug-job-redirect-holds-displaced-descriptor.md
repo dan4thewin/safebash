@@ -73,7 +73,8 @@ in native and C.
 
 - In-process `$(f)` captures into a memfd and reads it once `f` returns,
   so a job never delays it. A job can only write into the memfd (cap.92's
-  shape).
+  shape). What it writes after `f` returns is lost:
+  [bug-capture-loses-unwaited-job-text](bug-capture-loses-unwaited-job-text.md).
 - A job whose own fd 1 or 2 is the reader's pipe holds it: `g &`, or
   `g >/dev/null &` under `2>&1 | cat`. Bash does the same, since the job's
   own descriptor is the pipe.

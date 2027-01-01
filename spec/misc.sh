@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=218
+plan=223
 echo "1..$plan" >&3
 
 set +e
@@ -967,28 +967,21 @@ G
 K1
 2]" && -z $rerr ]]; chk cap.33
 
-  # cap.36-37 (journal 546) `exec CMD` in a capture is not pure. The purity
+  # cap.37 (journal 546) `exec CMD` in a capture is not pure. The purity
   # walk took the bare builtin for an in-process write, but CMD replaces this
   # process and writes fd 1 itself, so a buffered site sent `hi` to the REAL
   # stdout, while a body made impure by an unrelated `/bin/true` first kept it
   # in the capture. DD#86 and DD#139 rule 7 since reject `exec PROGRAM` there
   # (B34). cap.37 replaces cap.35, whose capture held the exec itself: rule 7
   # refuses an `exec`-headed capture whose operand is not a user function.
-  # The transitive refusal in a captured function is q-exec-in-capture's;
-  # until it lands, cap.36 pins only that the program ends at the exec, and
-  # that its output stays in the capture that never completes.
+  # The transitive refusal in a captured function is SB5118's, cap.104-109;
+  # it retired cap.36, which pinned only that the program ended at the exec.
   run_sash 'echo before
 str x=$(exec /bin/echo hi)
 echo "after [${x:!}]"'
   [[ $rc != 0 && -z $out \
      && $err == *':2:9: error [SB5113] `$(exec …)` isolates a user-function call; `/bin/echo` is not a function — capture the command directly'* \
      && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk cap.37
-
-  run_sash 'fn f { exec /bin/echo hi }
-echo before
-str x=$(f)
-echo "after [${x:!}]"'
-  [[ $rc = 0 && $out = "before" && -z $rerr ]]; chk cap.36
 
 # ── DD#139's refusal matrix: cap.38-76, cap.100-102 ────────────────────
 # A capture holds one producer. Every other shape DD#139 rule 2 lists, and
@@ -1268,8 +1261,8 @@ echo "[${t:!}]"'; chk cap.85
 # cap.86 In the forked child, `f` may `exec` a program (rule 7's
 # exception): it replaces only the child, and the parent collects the
 # output. The text is what the child wrote before the replacement followed
-# by the program's, and the status is the program's. cap.36 is the
-# in-process `$(f)` this does not apply to.
+# by the program's, and the status is the program's. The in-process `$(f)`
+# this does not apply to is refused (SB5118, cap.104).
 cap_runs '[before
 from-exec] after' 'fn f { echo before; exec /bin/echo from-exec }
 str t=$(exec f)
@@ -1462,6 +1455,163 @@ echo "[${t:!}] w=$w"' \
 str t=$(f)
 int w=$(wait)
 echo "[${t:!}] w=$(( w > 0 ))"'; chk cap.99
+
+# ── SB5118: no process-replacing `exec` where a capture or an integer
+# function reaches (DD#139 rule 7, DD#58; journal 755) ─────────────────
+# `exec PROGRAM` replaces the running process. Run in process for a capture,
+# it would end the process collecting the capture, so the capture never
+# completes; run for an integer function, the integer could never be
+# returned. The rule is structural: a call counts wherever it is written,
+# even where it forks and the `exec` would replace only a child, so the
+# refusal names what reaches the `exec` rather than what it would replace.
+# `$(exec f …)`'s call is the one exemption, because what it replaces is its
+# own forked child (cap.86). fd-only `exec` stays legal (cap.97).
+
+# cap_reached G: a program whose `$(g)` reaches `f`'s `exec` through G, a
+# one-line definition of `g`.
+cap_reached() {
+    printf '%s\n' 'fn f { exec /bin/echo hi }' "$1" 'str x=$(g)' 'echo "[${x:!}]"'
+}
+
+# cap.104 A captured function may not replace its process. This replaces
+# cap.36, which pinned only that the program ended at the exec: `before`
+# printed and `hi` stayed in the capture that never completed. An `exec`
+# written as a background job is refused too, though it would replace only
+# the job. The advice isolates the call, keeping the producer's own `-`.
+cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`' \
+    'fn f { exec /bin/echo hi }
+echo before
+str x=$(f)
+echo "after [${x:!}]"' \
+    'fn f { exec /bin/echo hi & }
+echo before
+str x=$(f)
+echo "after [${x:!}]"' \
+    && cap_refused ':2:3: error [SB5118] this `exec` is reached from the capture at 5:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(- exec f …)`' \
+    'fn f {
+  exec /bin/echo hi
+  return 3
+}
+str x=$(- f 2>/dev/null)
+echo "[${x:!}]"'; chk cap.104
+
+# cap.105 Nor may any function it reaches, by a call written anywhere:
+# plainly, as a pipeline stage, as a background job, under a redirect, in a
+# loop or in a branch. The chain names the calls, and the advice isolates
+# the captured one.
+cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 (`g` → `f`) — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec g …)`' \
+    "$(cap_reached 'fn g { f }')" \
+    "$(cap_reached 'fn g { f | /bin/cat }')" \
+    "$(cap_reached 'fn g { f & - wait }')" \
+    "$(cap_reached 'fn g { f > /dev/null }')" \
+    "$(cap_reached 'fn g { for w in a b { echo "$w"; f } }')" \
+    "$(cap_reached 'fn g { if /bin/true { f } }')"; chk cap.105
+
+# cap.106 A pipeline producer reaches through every stage, first or later,
+# and no one stage can be isolated, so the advice only removes the `exec`.
+cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 4:7 (`k` → `g` → `f`) — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child' \
+    'fn f { exec /bin/echo hi }
+fn g { f }
+fn k { g }
+str x=$(/bin/echo a | k)
+echo "[${x:!}]"' \
+    'fn f { exec /bin/echo hi }
+fn g { f }
+fn k { g }
+str x=$(k | /bin/cat)
+echo "[${x:!}]"' \
+    && [[ $err == *'as a child' ]]; chk cap.106
+
+# cap.107 An integer function may not replace its process, nor may any
+# function it reaches, or the integer could never be returned; that holds
+# for a value call and for a capture of its integer alike. No advice
+# isolates it: `$(exec h)` of an integer function is SB4030 (cap.87).
+cap_refused ':2:3: error [SB5118] this `exec` is in integer function `h` — neither an integer function nor any function it reaches may replace its process (DD#58). Remove `exec` to run the command as a child' \
+    'fn h -> int {
+  exec /bin/echo hi
+  return 1
+}
+int n=$(( (h) ))
+echo "$n"' \
+    'fn h -> int {
+  exec /bin/echo hi
+  return 1
+}
+int n=$(h)
+echo "$n"' \
+    && [[ $err == *'as a child' ]] \
+    && cap_refused ':1:8: error [SB5118] this `exec` is reached from integer function `h` (`h` → `g` → `f`) — neither an integer function nor any function it reaches may replace its process (DD#58). Remove `exec` to run the command as a child' \
+    'fn f { exec /bin/echo hi }
+fn g { f & - wait }
+fn h -> int {
+  g
+  return 1
+}
+int n=$(( (h) ))
+echo "$n"'; chk cap.107
+
+# cap.108 The refusal names the capture that reaches the `exec`: one in a
+# handler or in a function, one beside an isolated call of the same
+# function, and one among an isolated call's words, which are not the
+# isolated call. Under taint checking that last program also has an SB5020
+# fault (an inline unattested capture), which SB5118 masks today; it runs
+# without taint so that the `exec` is its only fault.
+cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:9 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`' \
+    'fn f { exec /bin/echo hi }
+EXIT {
+  str x=$(f)
+  echo "[${x:!}]"
+}
+echo main' \
+    'fn f { exec /bin/echo hi }
+fn g {
+  str x=$(f)
+  echo "[${x:!}]"
+}
+g' \
+    && cap_refused ':1:8: error [SB5118] this `exec` is reached from the capture at 3:7 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`' \
+    'fn f { exec /bin/echo hi }
+str x=$(exec f)
+str y=$(f)
+echo "[${x:!}] [${y:!}]"' \
+    && { SASH_CFLAGS=--no-taint run_sash 'fn f { exec /bin/echo hi }
+fn g { echo "<$1>" }
+str x=$(exec g $(f))
+echo "[${x:!}]"'
+    [[ $rc != 0 && -z $out \
+       && $err == *':1:8: error [SB5118] this `exec` is reached from the capture at 3:16 — no function a capture reaches may replace its process (DD#139). Remove `exec` to run the command as a child, or isolate the call as `$(exec f …)`'* \
+       && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; }; chk cap.108
+
+# cap.109 What stays legal. `$(exec g …)`'s child may replace itself through
+# any call, a background job's included, and an integer function may isolate
+# such a call, since only the child is replaced. A function no capture or
+# integer function reaches may replace the process, in the foreground or as
+# a job.
+cap_runs '[a
+hi] [a
+hi]' 'fn f { echo a; exec /bin/echo hi }
+fn g { f }
+fn k { f & - wait }
+str x=$(exec g)
+str y=$(exec k)
+echo "[${x:!}] [${y:!}]"' \
+    && cap_runs 'hi
+1' 'fn f { exec /bin/echo hi }
+fn g { f }
+fn h -> int {
+  str x=$(exec g)
+  echo "${x:!}"
+  return 1
+}
+int n=$(( (h) ))
+echo "$n"' \
+    && cap_runs 'hi
+between
+hi' 'fn f { exec /bin/echo hi }
+f & - wait
+echo between
+f
+echo unreached'; chk cap.109
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The
 # quoted path's parser was declared `-> Vec<Statement>`, so it had no way to

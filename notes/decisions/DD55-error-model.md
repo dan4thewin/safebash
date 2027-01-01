@@ -34,8 +34,9 @@ status: implemented
    Bare `arg`/`getenv` lookup status likewise requires handling or discard;
    defaulted forms return only tainted text (DD101).
 6. A capture holds one producer and never a `return` (DD139).
-   Process-replacing exec is excluded from `$(f)` and its callees but
-   allowed in `$(exec f)`'s child; the status of `$(exec f)` is checked
+   Process-replacing exec is excluded (SB5118) from every function a
+   capture reaches, and from integer functions and their callees (DD58),
+   but allowed in `$(exec f)`'s child; the status of `$(exec f)` is checked
    like an external command's. Direct integer captures retain their integer
    channel through redirects.
 7. Pipelines aggregate the worst unsuppressed stage status. Consuming the
@@ -1080,8 +1081,11 @@ called function. ~~Fd-only `exec` directly in a capture~~ DD139 rejects a
 capture headed by `exec` unless it names a user function.
 
 This is a source restriction, not a new failure class or a change to
-DD128's `exit`/`fail` routing. Enforcement remains pending in
-`q-exec-in-capture` (journal 587). DG allowed `exec PROGRAM` in
+DD128's `exit`/`fail` routing. ~~Enforcement remains pending in
+`q-exec-in-capture` (journal 587).~~ `q-exec-in-capture` enforces it as
+SB5118 (journal 755); journal 587 records the decision. DG restated it on
+2027-01-01 as reachability from a capture, and extended it to integer
+functions and their callees (DD58 rule 10). DG allowed `exec PROGRAM` in
 `$(exec f)`'s forked child on 2026-12-13 (DD139 rule 7, ~~owned by~~ delivered
 by `capture-exec-fork` in journal 725, cap.86): there the parent collects
 the output.

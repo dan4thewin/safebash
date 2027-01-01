@@ -657,6 +657,12 @@ located SB5113 that names the repair, then narrows the AST carrier to the one
 producer, so later passes never meet a statement list. `$(f)` shares `f`'s
 effects; `$(exec f)` runs the one call in a forked child, so only its output
 and status return (rule 6).
+[`validate/exec_reach.rs`](../sash/src/validate/exec_reach.rs) refuses a
+process-replacing `exec PROGRAM` in any function a capture or an integer
+function reaches, and in the integer function itself (SB5118, rule 7 and
+[DD58](../notes/decisions/DD58-int-function-capture.md) rule 10). Within
+that reach, only `$(exec f)`'s child may replace itself, because the parent
+collects its output.
 
 | Path | Transport |
 |---|---|

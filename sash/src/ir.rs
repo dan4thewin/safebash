@@ -429,18 +429,23 @@ impl Statement {
     }
 
     /// Whether a capture producer's own `-` or `!` consumes the status it
+    /// returns ([`Self::producer_status_mark`]).
+    pub(crate) fn producer_status_consumed(&self) -> bool {
+        self.producer_status_mark().is_some()
+    }
+
+    /// The `-` or `!` with which a capture producer consumes the status it
     /// returns, beneath the wrappers [`Self::producer_command_mut`] looks
     /// through. SB4019 refuses `-` and `!` on one stage, so at most one is
     /// present.
-    pub(crate) fn producer_status_consumed(&self) -> bool {
+    pub(crate) fn producer_status_mark(&self) -> Option<&'static str> {
         match &self.kind {
-            StmtKind::Suppressed(_) | StmtKind::Negated(_) => true,
-            StmtKind::Pipeline(p) if p.negated => true,
-            StmtKind::Pipeline(p) if p.commands.len() == 1 => {
-                p.commands[0].producer_status_consumed()
-            }
-            StmtKind::Redirected(r) => r.body.producer_status_consumed(),
-            _ => false,
+            StmtKind::Suppressed(_) => Some("-"),
+            StmtKind::Negated(_) => Some("!"),
+            StmtKind::Pipeline(p) if p.negated => Some("!"),
+            StmtKind::Pipeline(p) if p.commands.len() == 1 => p.commands[0].producer_status_mark(),
+            StmtKind::Redirected(r) => r.body.producer_status_mark(),
+            _ => None,
         }
     }
 

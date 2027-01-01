@@ -31,6 +31,7 @@ use crate::ssa::arity_phrase;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
+mod exec_reach;
 mod name_flow;
 mod status_flow;
 
@@ -86,6 +87,9 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     check_redeclaration(program, &mut diags);
     // SB5071 (DD#86): a `fn` definition is legal only at the top level.
     check_fn_placement(program, &mut diags);
+    // SB5118 (DD#139 rule 7, DD#58): no process-replacing `exec` in a function
+    // a capture or an integer function reaches.
+    diags.extend(exec_reach::check(program));
     // SB5072 (DD#86): a `const` binding inside a loop body.
     check_const_in_loop(&blocks, &mut diags);
     for &block in &blocks {

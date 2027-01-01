@@ -149,3 +149,11 @@ pending" at 819; journals 594/595). Neither half has landed in native or C:
 `/bin/sh -c "exit 3" &` then `- wait $!` still prints the wrapper's "command
 failed (exit 3)", `$!` is a wrapper fork, and `exec /bin/true &` compiles with
 no refusal.
+
+## SB5118, 2027-01-01 (journal 755)
+
+SB5118 (exec where capture reaches) already refuses `exec PROGRAM &` in a
+function that a capture or an integer function reaches (cap.104), in the
+structural batch. This task's refusal will cover the same spelling
+everywhere. Choose which one reports in a reached function, so the two
+neither double-report nor leave cap.104's expected text stale.
