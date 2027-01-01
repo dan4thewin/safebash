@@ -1,5 +1,6 @@
 title: "Bug: SB5119 misses a background job that reaches the capture through a descriptor other than fd 1"
-status: open
+status: done
+outcome: wontfix
 priority: P2
 kind: bug
 component: [sash]
@@ -9,6 +10,13 @@ gates:
   - "a job that can write to an in-process capture through an aliased descriptor (a1, a3 and a4 below) is refused, or its text is collected, as DG rules (see the fork), in native, C and `--emit-ir`"
   - "a2 and the legal shapes in cap.113 and cap.114 keep compiling, unless DG's ruling refuses them"
   - "each new refusal is pinned by a spec that names SB5119 and its position"
+
+## DG's ruling, 2027-01-01
+
+> I'm satisfied that SB5119 addresses the unintentional case; fd dups and special devices are out of scope
+
+So this is closed as `wontfix`, and DD139 rule 8 records the scope. The
+probes and the fork below are kept as the record.
 
 ## What
 

@@ -90,10 +90,12 @@ through another descriptor: `cmd >&2 &` under `$(f 2>&1)`, an `exec 3>&1`
 alias, or `>/dev/stdout`. SB5119 cannot see those, and their text is still
 lost.
 [bug-sb5119-misses-aliased-capture-descriptors](bug-sb5119-misses-aliased-capture-descriptors.md)
-owns them, with a fork for DG, so the gates above are narrowed to what
-landed. Probing them found that reopening `/dev/stdout` truncates the
-capture even without a job:
+~~owns them, with a fork for DG~~ took them to DG, so the gates above are
+narrowed to what landed. Probing them found that reopening `/dev/stdout`
+truncates the capture even without a job:
 [bug-dev-stdout-truncates-capture](bug-dev-stdout-truncates-capture.md).
+DG then ruled descriptor duplicates and special devices out of scope, and
+both were closed as `wontfix` (2027-01-01).
 
 The original third gate also named `$!`, which cannot name a job `$(f)`
 started: SB5094 makes it readable only right after the statement that

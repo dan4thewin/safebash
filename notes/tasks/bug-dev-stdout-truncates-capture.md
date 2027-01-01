@@ -1,5 +1,6 @@
 title: "Bug: reopening `/dev/stdout` inside an in-process capture truncates what the capture holds"
-status: open
+status: done
+outcome: wontfix
 priority: P2
 kind: bug
 component: [sash-rt, sash, sash-cpp]
@@ -9,6 +10,15 @@ gates:
   - "a command that reopens an in-process capture's fd 1 by path (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`) no longer destroys or corrupts text already captured (t1, t4, t6, t8): the text is collected as bash collects it, or the reopen fails visibly, as DG rules (see the fork), in native and C"
   - "`>>/dev/stdout` (t2) and a simple external capture (t7) keep their answers"
   - "specs pin each answer"
+
+## DG's ruling, 2027-01-01
+
+> I'm satisfied that SB5119 addresses the unintentional case; fd dups and special devices are out of scope
+
+So this is closed as `wontfix`, the runtime is unchanged, and DD139
+rule 8 records the scope. By the AI's reading, "special devices" covers
+all three spellings probed: `/dev/stdout`, `/dev/fd/1` and
+`/proc/self/fd/1`. The probes and the fork below are kept as the record.
 
 ## What
 

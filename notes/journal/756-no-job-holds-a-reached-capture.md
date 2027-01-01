@@ -241,3 +241,16 @@ stops only at its interactive presenterm step ("No such device").
 - GUIDE: the capture paragraph after SB5118.
 - AGENTS.md: the slice-test note.
 - status.md: Focus, the RC list and the bug census.
+
+## DG's ruling on the two flags
+
+After c73c8245 landed, DG ruled on both FLAGs from "Found on the way":
+
+> I'm satisfied that SB5119 addresses the unintentional case; fd dups and special devices are out of scope
+
+- `bug-sb5119-misses-aliased-capture-descriptors` and
+  `bug-dev-stdout-truncates-capture` are closed as `wontfix`, and the
+  runtime is unchanged.
+- DD139 rule 8 now states the scope. Its status, job ruling and task list
+  record the closures.
+- status.md: 14 blockers and 68 open bugs.

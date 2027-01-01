@@ -50,17 +50,14 @@ found that an in-process `$(f)` lost what a background job wrote after `f`
 returned. DG chose a refusal, landed in
 [journal 756](journal/756-no-job-holds-a-reached-capture.md): a job that can
 still write to an in-process capture is SB5119 in any function the capture
-reaches, and `$(exec f)` collects such text. Next is #9,
+reaches, and `$(exec f)` collects such text. DG ruled descriptor duplicates
+and special devices out of scope, closing the two bugs its probes found.
+Next is #9,
 [direct-exec background jobs](tasks/background-external-direct-exec.md).
 
-Every open task carries an `rc:` tier, defined in AGENTS.md: 16 `blocker`,
+Every open task carries an `rc:` tier, defined in AGENTS.md: 14 `blocker`,
 11 `decide`, 36 `want`, 40 `known` and 60 `post`. The blockers are the 6
-remaining language changes, 9 bugs and the source license notices. Two of
-those bugs are new, each with a FLAG for DG:
-[SB5119 misses a job](tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
-that reaches the capture through another descriptor, and
-[reopening `/dev/stdout`](tasks/bug-dev-stdout-truncates-capture.md)
-truncates an in-process capture.
+remaining language changes, 7 bugs and the source license notices.
 To list a tier, from `notes/tasks`:
 
 ```sh
@@ -95,9 +92,9 @@ DG's 2026-12-11 chain also still holds
 [`readline` error as EOF](tasks/bug-readline-error-reported-as-eof.md),
 the last behind the [read-channel question](tasks/q-read-error-channel.md).
 
-70 bugs are open: one P1,
+68 bugs are open: one P1,
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
-(native), 31 P2, 27 P3 and 11 P4. The other open P1s are the
+(native), 29 P2, 27 P3 and 11 P4. The other open P1s are the
 [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) and the
 [C++ roadmap](tasks/cpp-current-main-roadmap.md). To list bugs by priority,
 from `notes/tasks`:

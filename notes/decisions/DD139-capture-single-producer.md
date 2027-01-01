@@ -90,7 +90,10 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
    rule 7, `$(exec f)`'s call and its operands are exempt, because the
    child's pipe stays open until the job closes it, and a capture inside
    that child is judged on its own. Integer functions count only where a
-   capture reaches them.
+   capture reaches them. The rule covers the unintentional case: a
+   descriptor duplicate (`$(f 2>&1)`, `exec 3>&1`) or a special device
+   (`/dev/stdout`) reaching the capture is out of scope, as is a special
+   device truncating it (DG, 2027-01-01).
 
 ---
 
@@ -127,7 +130,8 @@ pending.**~~
   ([journal 756](../journal/756-no-job-holds-a-reached-capture.md)); see
   [DG's job ruling](#dgs-job-ruling-2027-01-01).
   [`bug-sb5119-misses-aliased-capture-descriptors`](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
-  owns the jobs it cannot see.
+  ~~owns the jobs it cannot see~~ is closed: DG ruled descriptor duplicates
+  and special devices out of scope.
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
   the converter. Until it lands, the compiler refuses the converter's
   output for a capture body that is not one producer.
@@ -546,8 +550,14 @@ The walker starts from fd 1, so it misses a job that reaches the capture
 through another descriptor: under `$(f 2>&1)`, through an `exec 3>&1`
 alias, or by `>/dev/stdout`.
 [bug-sb5119-misses-aliased-capture-descriptors](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
-owns that, with a FLAG for DG. The over-refusals above are the structural
-framing's cost, as with SB5118.
+~~owns that, with a FLAG for DG~~ took that to DG, with
+[bug-dev-stdout-truncates-capture](../tasks/bug-dev-stdout-truncates-capture.md):
+reopening `/dev/stdout` truncates an in-process capture's memfd. DG ruled:
+
+> I'm satisfied that SB5119 addresses the unintentional case; fd dups and special devices are out of scope
+
+Both were closed as `wontfix`, and rule 8 states the scope. The
+over-refusals above are the structural framing's cost, as with SB5118.
 
 ## Measurement
 
@@ -645,7 +655,10 @@ New:
   done (journal 716)
 - [`bug-capture-loses-unwaited-job-text`](../tasks/bug-capture-loses-unwaited-job-text.md),
   done ([journal 756](../journal/756-no-job-holds-a-reached-capture.md))
-- [`bug-sb5119-misses-aliased-capture-descriptors`](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md)
+- [`bug-sb5119-misses-aliased-capture-descriptors`](../tasks/bug-sb5119-misses-aliased-capture-descriptors.md),
+  closed `wontfix` (DG, 2027-01-01)
+- [`bug-dev-stdout-truncates-capture`](../tasks/bug-dev-stdout-truncates-capture.md),
+  closed `wontfix` (DG, 2027-01-01)
 
 Closed as superseded:
 - `reject-anonymous-capture-status-returns`
