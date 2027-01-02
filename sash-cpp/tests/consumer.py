@@ -60,14 +60,6 @@ MUTATIONS = [
     ("dangling-isolated-capture", "functions", ("facts", "isolated_captures"), [999999], "invalid IR:"),
     ("missing-parameters", "functions", ("program", "body", "statements", 1, "parameters"), REMOVE, "invalid IR:"),
     ("missing-scalar-parameters", "functions", ("facts", "functions", 0, "scalars", "parameters"), REMOVE, "invalid IR:"),
-    ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
-    ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
-    ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
-    ("wrong-stage-redirect-origin", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "origin", "start_column"), 999999, "invalid IR:"),
-    ("wrong-stage-redirect-count", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [], "invalid IR:"),
-    ("unknown-stage-redirect-timing", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "timing"), "later", "invalid IR:"),
-    ("nonboolean-stage-redirect-target", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), ["yes"], "invalid IR:"),
-    ("late-stage-parent-target", "pipeline-redirect-executing-target", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [True, False], "invalid IR:"),
     ("missing-exec-targets", "job-resolved-exec", ("facts", "native_lowering", "exec_targets"), REMOVE, "invalid IR:"),
     ("missing-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0), REMOVE, "invalid IR:"),
     ("wrong-exec-target-source", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "source", "node"), 999999, "invalid IR:"),
@@ -729,42 +721,7 @@ def related_controls(suite, documents):
     suite.refuse("duplicate-reference-fact", json.dumps(document).encode(), "invalid IR:")
 
 
-def stage_redirect_controls(suite, documents):
-    original = documents["pipeline-redirects"]
-    expected = run([*suite.consumer, "-"], suite.build / "stage-observations-original",
-                   data=json.dumps(original).encode())
-    succeeded(expected, "original stage observations")
-    for mode in ("absent", "changed"):
-        document = copy.deepcopy(original)
-        plans = document["facts"]["native_lowering"]["stage_redirects"]
-        if mode == "absent":
-            plans.clear()
-        else:
-            for plan in plans:
-                plan["value"]["timing"] = "after_arguments"
-                plan["value"]["parent_targets"] = [False] * len(plan["value"]["parent_targets"])
-        data = json.dumps(document).encode()
-        result = run([*suite.consumer, "-"], suite.build / ("stage-observations-" + mode),
-                     data=data)
-        succeeded(result, "native stage observations do not select C++ ordering")
-        require(result.stdout == expected.stdout, "native timing changed generated C++")
-        succeeded(run([*suite.consumer, "--check", "-"],
-                      suite.build / ("stage-observations-" + mode + "-check"), data=data),
-                  "stage observation check admission")
-
-    document = copy.deepcopy(documents["pipeline-redirects"])
-    plans = document["facts"]["native_lowering"]["stage_redirects"]
-    plans.append(copy.deepcopy(plans[0]))
-    suite.refuse("duplicate-stage-redirect-plan", json.dumps(document).encode(), "invalid IR:")
-
-    for kind in ("literal", "command"):
-        document = copy.deepcopy(documents["pipeline-redirects"])
-        node = next(node for node in objects(document["program"]) if node.get("kind") == kind)
-        plan = document["facts"]["native_lowering"]["stage_redirects"][0]
-        plan["node"] = node["id"]
-        plan["value"]["source"] = {"node": node["id"], "origin": node["origin"]}
-        suite.refuse("stage-redirect-source-" + kind, json.dumps(document).encode(), "invalid IR:")
-
+def default_operand_controls(suite, documents):
     document = copy.deepcopy(documents["pipeline-redirect-parent-targets"])
     parameter = next(node for node in objects(document["program"])
                      if node.get("kind") == "parameter_expansion" and node.get("operator") == ":-")
@@ -1053,7 +1010,7 @@ def main():
         message = REFUSALS.get(name, "unsupported:")
         suite.case(name, lambda: suite.source_refusal(name, source, message))
     suite.case("related-facts", lambda: related_controls(suite, documents))
-    suite.case("stage-redirect-facts", lambda: stage_redirect_controls(suite, documents))
+    suite.case("default-operand", lambda: default_operand_controls(suite, documents))
     suite.case("reader-observations", lambda: reader_observation_controls(suite, documents))
     suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))

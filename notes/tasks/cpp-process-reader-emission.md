@@ -296,7 +296,10 @@ pass. Four explicit native-only file expectations expose its pending ordering
 repair; the existing [native owner](q-stage-capture-redirect-order.md)
 now includes ordinary partial-lifting failures. The value-read redirect owner
 also records nonliteral but non-executing targets reaching the same SplitValue
-invariant. Neither native defect is repaired or canonized here.
+invariant. Neither native defect is repaired or canonized here. (Journal 758
+landed the native ordering repair; those programs now agree natively, and the
+native-only expectations, `NATIVE_FILES` in `sash-cpp/tests/generated.py`,
+were removed.)
 
 ## Delivered general process replacement
 

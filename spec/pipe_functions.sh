@@ -11,7 +11,7 @@
 set -eu
 . common.sh
 setup pipe_functions
-plan=247
+plan=250
 echo "1..$plan" >&3
 
 set +e
@@ -1354,37 +1354,64 @@ echo unreached'
    && $rerr == *": No such file or directory"* \
    && $rerr == *": command failed (exit 127)"* ]]; chk stgarg.32
 
-# Order. A stage applies its redirects and then evaluates its arguments, as a
-# function stage already did; a statement evaluates its arguments first. Which
-# order a stage should use is an open question (q-stage-capture-redirect-order);
-# these pin today's.
+# Order (DD#86 rule 10; DG, 2026-11-07). A stage evaluates its arguments, then
+# evaluates and applies each redirect in source order, then runs, all in its
+# child, as a statement does in the shell. stgarg.33-35 pinned the old stage
+# order, redirects first, and were retired with it (journal 758); stgarg.38-40
+# succeed them. Each stage comes first: on a later stage a `<` would take the
+# place of its pipe, which is SB4078 (DD#122, 2026-12-15).
 printf 'abc\n' > ro.in
 
-# stgarg.33 a command stage's capture reads the stage's `<` file. The stage
-# comes first: on a later stage the `<` would take the place of its pipe, which
-# is SB4078 (DD#122, 2026-12-15); these were `: | …` stages
+# stgarg.38 a command stage's capture reads the stage's stdin, the harness's
+#           /dev/null, and not its `<` file
 SASH_CFLAGS=--no-taint run_sash '/bin/echo "got=$(/bin/cat)" < ro.in | /bin/cat
 echo done'
-[[ $rc = 0 && $out = $'got=abc\ndone' && -z $rerr ]]; chk stgarg.33
+[[ $rc = 0 && $out = $'got=\ndone' && -z $rerr ]]; chk stgarg.38
 
-# stgarg.34 a function stage's capture does too (unchanged)
+# stgarg.39 ... and a function stage's does too
 SASH_CFLAGS=--no-taint run_sash 'fn f { echo "f:$1" }
 f "$(/bin/cat)" < ro.in | /bin/cat
 echo done'
-[[ $rc = 0 && $out = $'f:abc\ndone' && -z $rerr ]]; chk stgarg.34
+[[ $rc = 0 && $out = $'f:\ndone' && -z $rerr ]]; chk stgarg.39
 rm -f ro.in
 
-# stgarg.35 a command stage's `2>` covers its capture's stderr
-SASH_CFLAGS=--no-taint run_sash 'fn g { - /bin/ls /nonexistent-stgarg35; echo x }
+# stgarg.40 a command stage's `2>` does not cover its capture's stderr
+SASH_CFLAGS=--no-taint run_sash 'fn g { - /bin/ls /nonexistent-stgarg40; echo x }
 /bin/echo "a=$(g)" 2>/dev/null | /bin/cat
 echo done'
-[[ $rc = 0 && $out = $'a=x\ndone' && -z $rerr ]]; chk stgarg.35
+[[ $rc = 0 && $out = $'a=x\ndone' && $rerr == *nonexistent-stgarg40* ]]; chk stgarg.40
 
-# stgarg.36 a statement's `2>` does not: its capture ran first (unchanged)
+# stgarg.36 ... nor does a statement's (unchanged)
 SASH_CFLAGS=--no-taint run_sash 'fn g { - /bin/ls /nonexistent-stgarg36; echo x }
 /bin/echo "a=$(g)" 2>/dev/null
 echo done'
 [[ $rc = 0 && $out = $'a=x\ndone' && $rerr == *nonexistent-stgarg36* ]]; chk stgarg.36
+
+# stgarg.41 a stage reads its target after its arguments ran, in its child
+run_sash 'str y=a
+fn sety { y=b; echo v }
+/bin/echo "$(sety)" > "${y:?m}.stgarg" | /bin/cat
+echo "parent=$y"'
+[[ $rc = 0 && $out = parent=a && -z $err && -z $rerr && ! -e a.stgarg \
+   && $(<b.stgarg) = v ]]; chk stgarg.41
+rm -f a.stgarg b.stgarg
+
+# stgarg.42 an argument's failure comes before the stage opens its target
+printf 'keep\n' > keep.stgarg
+run_sash 'int z=0
+/bin/echo "$(( 1 / z ))" > keep.stgarg | /bin/cat'
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"division by zero"* \
+   && $(<keep.stgarg) = keep ]]; chk stgarg.42
+rm -f keep.stgarg
+
+# stgarg.43 a stage opens its redirects in order, each target evaluated beneath
+#           the ones before it, and keeps what it opened when a later one fails
+run_sash 'str y=
+/bin/echo hi > first.stgarg 2> "${y:?unset}" | /bin/cat
+echo unreached'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *unset* && -f first.stgarg \
+   && ! -s first.stgarg ]]; chk stgarg.43
+rm -f first.stgarg
 
 # ── pread: every pipeline stage after the first must read its pipe (DD#122;
 # DG, 2026-12-15). A redirect is taken as meant (DG, 2026-12-16: "if they type
@@ -1398,9 +1425,8 @@ echo done'
 #   SB4077  a redirect on a reader that a final-stage loop binds to the pipe.
 # `<&0` and `0>&0` move nothing, and an external or a non-literal command
 # counts as reading. A redirected command runs its arguments, then each
-# target beneath the redirects before it, then itself beneath them all
-# (DD#86); a stage's arguments are over-approximated until
-# q-stage-capture-redirect-order lands (pread.70-71). The rules are
+# target beneath the redirects before it, then itself beneath them all, a
+# stage in its child (DD#86 rule 10; pread.83, pread.71). The rules are
 # flow-insensitive. Pipe faults are reported after the type check and the
 # transform, so those passes' diagnostics win (pread.37).
 #
@@ -1733,20 +1759,17 @@ str y=$(raw)
 _="${y:!}"'
 [[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk pread.82
 rm -f tcap-out
-# pread.70 a stage's argument capture, which native still runs beneath the
-#          stage's redirect: it reads the file, and nothing reads `f`'s pipe.
-#          q-stage-capture-redirect-order (arguments first, DG 2026-11-07)
-#          has it read the stage's stdin, the pipe, and flips this
+# pread.83 (positive) a stage runs its arguments before its redirects, in its
+#          child (DD#86 rule 10), so this capture reads the stage's stdin, the
+#          pipe into `f`, as pread.66's statement does. pread.70 pinned the
+#          SB4079 the old stage order drew, and was retired with it
 run_sash 'fn raw { /bin/echo hello }
 fn g { readline l; attest l [[ -n $l ]]; echo "$l" }
 fn f { /bin/echo "got=$(g)" < pread-in | /bin/cat }
 raw | f'
-[[ $rc != 0 && -z $out \
-   && $err == *':4:7: error [SB4079] `f` reads its stdin only through a redirect, at 3:31, so'* ]]; chk pread.70
-# pread.71 ... while the census also lets the stage's stdin reach it, as the
-#          ruling has it, so beside a direct read it is a second acquisition.
-#          Native reads the file there, so this over-refuses until
-#          q-stage-capture-redirect-order lands
+[[ $rc = 0 && $out = got=hello && -z $err && -z $rerr ]]; chk pread.83
+# pread.71 ... so beside a direct read it is a second acquisition of the
+#          producer's output (SB5100), as pread.67's statement is
 run_sash 'fn raw { /bin/echo hello }
 fn g { readline l; attest l [[ -n $l ]]; echo "$l" }
 fn f { readline a; attest a [[ -n $a ]]; /bin/echo "got=$(g)" < pread-in | /bin/cat; echo "$a" }

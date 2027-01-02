@@ -1,5 +1,6 @@
 title: "Evaluate arguments before attached redirects"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -191,3 +192,27 @@ When this lands, switch `Evaluation::Stage` to the statement order. Then
 pread.70 compiles, its capture reading the pipe; re-pin it at a fresh id.
 pread.71's SB5100 becomes exact, so its assertion stands and only its
 comment changes. The gates now include this.
+
+## Closed, 2027-01-02 (journal 758)
+
+Landed in both backends. Every attached redirect, a stage's included, is a
+scope the transform opens after the command's arguments:
+`lower_redirected_stmt` parks the redirects, and each command handler opens
+them once its arguments are evaluated. A stage does the same in its child,
+after plumbing. IR v16 retired `stage_redirects`, the last native timing
+fact. The C++ consumer already applied this order, so it dropped only the
+table and its native-only file expectations.
+
+The gates:
+- Arguments before targets, in order, with no rollback: rarg.10-17 cover
+  external, builtin, function and capture-producer commands; stgarg.41-43
+  cover the same in a stage's child, with the parent's variables untouched.
+- stgarg.33-35 are retired, stgarg.38-40 succeed them, and stgarg.36 is
+  unchanged. Every new id is red on the pre-change binary in both modes.
+  Reverting the stage child's checked flag reddens p518.4, .5, .6, .8, .9,
+  .12 and .14 and fillmig.16, which already pin a suppressed, consumed or
+  conditional stage's redirect failure.
+- There is no `Evaluation::Stage` to switch: the census walks a stage as a
+  statement, arguments first, one way only. pread.70's program compiles and
+  reads the pipe (pread.83), and pread.71's SB5100 is exact.
+- The predicted gate passed (journal 758).

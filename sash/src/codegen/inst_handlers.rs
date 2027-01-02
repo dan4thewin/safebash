@@ -23,7 +23,7 @@ use crate::ssa::*;
 /// No shell interpretation — each stage is a direct execve.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_pipeline(
-    stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
+    stages: &[(String, Vec<SsaValue>)],
     capture: &PipelineCapture,
     checked: bool,
     suppressed: &[bool],
@@ -54,13 +54,12 @@ pub(super) fn handle_pipeline(
     };
     let pipe_slots = create_pipe_slots(num_pipes, &setup, &pe, builder, module, ctx);
 
-    for (i, (name, args, redirects)) in stages.iter().enumerate() {
+    for (i, (name, args)) in stages.iter().enumerate() {
         lower_pipeline_stage(
             i,
             n,
             name,
             args,
-            redirects,
             capture_read_fd,
             &pipe_slots,
             &setup,
@@ -144,7 +143,7 @@ struct PipelineSetup {
 }
 
 fn prepare_capture_argv(
-    stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
+    stages: &[(String, Vec<SsaValue>)],
     capture: &PipelineCapture,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -152,7 +151,7 @@ fn prepare_capture_argv(
 ) -> Vec<Option<cranelift_codegen::ir::Value>> {
     stages
         .iter()
-        .map(|(name, args, _)| {
+        .map(|(name, args)| {
             if capture.target().is_some() && name.starts_with('/') {
                 Some(build_stage_argv(name, args, builder, module, ctx))
             } else {
@@ -282,7 +281,6 @@ fn lower_pipeline_stage(
     n: usize,
     name: &str,
     args: &[SsaValue],
-    redirects: &[crate::ir::Redirect],
     capture_read_fd: bool,
     pipe_slots: &[cranelift_codegen::ir::StackSlot],
     setup: &PipelineSetup,
@@ -325,14 +323,14 @@ fn lower_pipeline_stage(
         module,
         ctx,
     );
-    emit_stage_redirects(redirects, report_setup_failure, builder, module, ctx);
 
     if lower_pipeline_builtin(name, args, report_setup_failure, builder, module, ctx) {
         // builtin exited inline
     } else if let Some(entry) = ctx.program.compound_stages.entry(name) {
         // DD#14: a forked stage runs its own blocks in the child — a
-        // function's body, or a command once its arguments are lifted —
-        // ending in ChildExit or an exec.
+        // function's body, or a command once its arguments are lifted or
+        // its redirects scoped (DD#86 rule 10) — ending in ChildExit or an
+        // exec.
         builder.ins().jump(ctx.cl_blocks[&entry], &[]);
     } else {
         lower_exec_stage(name, args, builder, module, ctx, pe, setup.argv[i]);
@@ -387,34 +385,6 @@ fn wire_pipeline_fd(
     let next_failed = builder.ins().icmp_imm(IntCC::SignedLessThan, result, 0);
     let next_failed = builder.ins().uextend(I64, next_failed);
     builder.ins().bor(failed, next_failed)
-}
-
-fn emit_stage_redirects(
-    redirects: &[crate::ir::Redirect],
-    report_failure: bool,
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    ctx: &mut InstCtx,
-) {
-    if redirects.is_empty() {
-        return;
-    }
-    let (saved, failure) = emit_redirects_guarded(
-        redirects,
-        builder,
-        module,
-        ctx.externs,
-        ctx.literals,
-        ctx.vars,
-    );
-    emit_stage_setup_check(
-        failure.expect("nonempty redirects have a setup failure result"),
-        report_failure,
-        builder,
-        module,
-        ctx,
-    );
-    emit_discard_saved(saved, builder, module, ctx.externs);
 }
 
 fn emit_stage_setup_check(
@@ -942,51 +912,44 @@ fn handle_regular_assign(
     }
 }
 
-/// Handle general external command — fork, exec, wait.
+/// Handle general external command — fork, exec, wait. Any redirect is the
+/// scope around it (DD#86 rule 10), already open when this runs.
 /// TRUST: Command name is resolved at compile time (DD#23).
 pub(super) fn handle_general_command(
     name: &str,
     args: &[SsaValue],
-    redirects: &[crate::ir::Redirect],
     checked: &bool,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     ctx: &mut InstCtx,
 ) -> bool {
-    let checked = *checked;
-    let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
-    // DD#55/DD#130: a redirect open(2) failure skips the exec (no misroute)
-    // and aborts unless handled; on success the command runs and its own
-    // exit status applies.
-    emit_redirect_guarded_body(redirects, handled, builder, module, ctx, |b, m, c| {
-        emit_signal_exit_check(b, m, c.signal_deferred, c);
-        lower_exec(
-            name,
-            args,
-            b,
-            m,
-            c.vars,
-            c.literals,
-            c.externs,
-            c.test_result_var,
-            c.exit_status_var,
-        );
-        // DD#55 (A): implicit exit check — abort if the command's status is
-        // nonzero, unless it was caught (if/||) or suppressed (-). The
-        // external diagnostic is `<argv0>: <name>: command failed (exit N)`.
-        let (np, nl) = diag_static_seg(name, c.literals, m, b);
-        emit_status_abort_check(
-            b,
-            m,
-            c,
-            checked,
-            AbortMsg::Status {
-                name_ptr: np,
-                name_len: nl,
-            },
-        );
-        emit_signal_exit_check(b, m, c.signal_deferred, c);
-    });
+    emit_signal_exit_check(builder, module, ctx.signal_deferred, ctx);
+    lower_exec(
+        name,
+        args,
+        builder,
+        module,
+        ctx.vars,
+        ctx.literals,
+        ctx.externs,
+        ctx.test_result_var,
+        ctx.exit_status_var,
+    );
+    // DD#55 (A): implicit exit check — abort if the command's status is
+    // nonzero, unless it was caught (if/||) or suppressed (-). The
+    // external diagnostic is `<argv0>: <name>: command failed (exit N)`.
+    let (np, nl) = diag_static_seg(name, ctx.literals, module, builder);
+    emit_status_abort_check(
+        builder,
+        module,
+        ctx,
+        *checked,
+        AbortMsg::Status {
+            name_ptr: np,
+            name_len: nl,
+        },
+    );
+    emit_signal_exit_check(builder, module, ctx.signal_deferred, ctx);
     false
 }
 
@@ -1049,13 +1012,6 @@ pub(super) fn diag_empty_seg(
     (z, z)
 }
 
-/// DD#55 redirect open(2) guard. Applies `redirects`; if a file `open(2)`
-/// setup-failure is surfaced, skips `body` (no misroute), sets a failure
-/// status, and aborts — emitting `<argv0>: <path>: <reason>` — unless
-/// `in_condition` (if/||), where the failed status flows to the condition
-/// instead. On success runs `body` then restores the saved fds. The
-/// `body` emits the actual command (echo write / exec) and its own status
-/// and abort handling.
 /// DD#55: *report* an uncaught redirect `open(2)` failure —
 /// `<argv0>: <path>: <reason>` — and set the failing status.
 ///
@@ -1067,9 +1023,8 @@ pub(super) fn diag_empty_seg(
 /// command that could not be set up produced none — so `sash_emsg` writes to
 /// the invoker's scope fd and a per-command redirect cannot reach it.
 ///
-/// Kept split from [`emit_open_failure_terminate`] so the restore can still
-/// sit *between* the two: on the caught (`in_condition`) path control falls
-/// through to the merge, and the fds must be back by then.
+/// Kept split from [`emit_open_failure_terminate`] so the restore can sit
+/// *between* the two, putting the descriptors back before the abort.
 fn emit_open_failure_msg(
     rf: &RedirectFailure,
     builder: &mut FunctionBuilder,
@@ -1097,115 +1052,18 @@ fn emit_open_failure_terminate(
     builder.ins().trap(TrapCode::unwrap_user(1));
 }
 
-pub(super) fn emit_redirect_guarded_body(
-    redirects: &[crate::ir::Redirect],
-    handled: bool,
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    ctx: &mut InstCtx,
-    body: impl FnOnce(&mut FunctionBuilder, &mut ObjectModule, &mut InstCtx),
-) {
-    emit_redirect_guarded(
-        redirects,
-        handled,
-        builder,
-        module,
-        ctx,
-        |builder, module, ctx, saved| {
-            body(builder, module, ctx);
-            emit_restore(saved, builder, module, ctx.externs);
-            false
-        },
-    );
-}
-
-/// Shared setup/failure handling. The body owns successful backups and reports
-/// termination, so exec can commit them and replace the process without a restore.
-/// `handled` is [`crate::ssa::redirect_failure_handled`].
-pub(super) fn emit_redirect_guarded(
-    redirects: &[crate::ir::Redirect],
-    handled: bool,
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    ctx: &mut InstCtx,
-    body: impl FnOnce(
-        &mut FunctionBuilder,
-        &mut ObjectModule,
-        &mut InstCtx,
-        Vec<super::redirects::SavedFd>,
-    ) -> bool,
-) -> bool {
-    let (saved, failure) = emit_redirects_guarded(
-        redirects,
-        builder,
-        module,
-        ctx.externs,
-        ctx.literals,
-        ctx.vars,
-    );
-    let Some(rf) = failure else {
-        return body(builder, module, ctx, saved);
-    };
-
-    let fail_block = builder.create_block();
-    let ok_block = builder.create_block();
-    let merge_block = builder.create_block();
-    builder
-        .ins()
-        .brif(rf.failed, fail_block, &[], ok_block, &[]);
-
-    // Fail path: the command could not set up its redirect (no misroute —
-    // the body never runs). Status is failure.
-    builder.switch_to_block(fail_block);
-    builder.seal_block(fail_block);
-    let one = builder.ins().iconst(I64, 1);
-    let zero = builder.ins().iconst(I64, 0);
-    builder.def_var(ctx.exit_status_var, one);
-    builder.def_var(ctx.test_result_var, zero);
-    // Handled by a condition, a caught list, `return` or `-` — the failure is
-    // the operation's result; no diagnostic (55.25/55.50) and no abort.
-    // Otherwise report it on the invoker's scope fd (DD#120 — the redirect
-    // belongs to the command, which never ran), then put the fds back before
-    // transferring to ERR.
-    match (handled, ctx.recovery) {
-        (true, _) => {
-            emit_restore(saved.clone(), builder, module, ctx.externs);
-            builder.ins().jump(merge_block, &[]);
-        }
-        (false, Some(target)) => {
-            builder.ins().jump(target, &[]);
-        }
-        (false, None) => {
-            emit_open_failure_msg(&rf, builder, module, ctx);
-            emit_restore(saved.clone(), builder, module, ctx.externs);
-            emit_open_failure_terminate(builder, module, ctx);
-        }
-    }
-
-    // Ok path: open succeeded — run the command body normally.
-    builder.switch_to_block(ok_block);
-    builder.seal_block(ok_block);
-    if !body(builder, module, ctx, saved) {
-        builder.ins().jump(merge_block, &[]);
-    }
-
-    builder.switch_to_block(merge_block);
-    builder.seal_block(merge_block);
-    false
-}
-
-/// `f > out.txt`: open a redirect *scope* around an inlined function body.
+/// Open the redirect *scope* `RedirectPush { site }` around a redirected
+/// command, compound or function body (DD#86 rule 10).
 ///
 /// Saves each affected fd into this site's slots (so the paired
 /// `RedirectPop` can restore them from another block), applies the
-/// redirects, and leaves the test result set to whether the scope opened.
-/// The SSA block ends in a Branch on that result, so a failed `open(2)`
-/// jumps straight to the pop and the body never runs on the wrong fds —
-/// the cross-block form of the if/else `emit_redirect_guarded_body` builds
-/// around a single command.
+/// redirects in source order, stopping at the first failure, and leaves the
+/// test result set to whether the scope opened. The SSA block ends in a
+/// Branch on that result, so a failed `open(2)` jumps straight to the pop
+/// and the body never runs on the wrong fds.
 ///
 /// `checked` is DD#55/DD#130: unless a consumer or `-` handles the status, a
-/// failed open restores the fds, writes `<argv0>: <path>: <reason>` and
+/// failed open writes `<argv0>: <path>: <reason>`, restores the fds and
 /// aborts, so the skip edge is never actually taken there.
 pub(super) fn emit_redirect_push(
     site: u32,

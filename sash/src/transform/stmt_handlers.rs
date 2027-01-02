@@ -5,7 +5,7 @@ use super::expressions::{
     test_to_ssa,
 };
 use super::functions::{lift_int_func_args, lift_int_func_calls, needs_lift};
-use super::statements::{lower_one, spill_scalar_redirect_targets};
+use super::statements::lower_one;
 use crate::ir::*;
 use crate::ssa::*;
 
@@ -1091,9 +1091,9 @@ fn build_pipeline_inst(
     cmds: &[Statement],
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: &mut BlockId,
     reader_site: Option<u32>,
 ) -> SsaInst {
+    let checked = !state.result_context.consumes_result() && state.suppressed == 0;
     let mut stages = vec![];
     let mut suppressed = vec![];
     let mut negated = vec![];
@@ -1101,9 +1101,9 @@ fn build_pipeline_inst(
         push_pipeline_stage(
             cmd,
             idx,
+            checked,
             ssa,
             state,
-            block,
             &mut stages,
             &mut suppressed,
             &mut negated,
@@ -1112,7 +1112,7 @@ fn build_pipeline_inst(
     SsaInst::Pipeline {
         stages,
         capture: reader_site.map_or(PipelineCapture::None, PipelineCapture::ReadFd),
-        checked: !state.result_context.consumes_result() && state.suppressed == 0,
+        checked,
         suppressed,
         negated,
     }
@@ -1126,17 +1126,16 @@ fn build_pipeline_inst(
 /// builders.
 fn push_command_stage(
     c: &Command,
-    redirects: (Vec<Redirect>, Vec<Redirect>),
+    redirects: &[Redirect],
     idx: usize,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    stages: &mut Vec<(String, Vec<SsaValue>, Vec<Redirect>)>,
+    stages: &mut Vec<(String, Vec<SsaValue>)>,
 ) {
-    let (redirects, scoped) = redirects;
     let name = literal_name_of(&c.name);
     if state.known_functions.contains(name) {
-        if let Some(stage) = build_function_pipeline_stage(name, c, &scoped, ssa, state, idx) {
-            stages.push((stage, vec![], redirects));
+        if let Some(stage) = build_function_pipeline_stage(name, c, redirects, ssa, state, idx) {
+            stages.push((stage, vec![]));
             return;
         }
     }
@@ -1157,29 +1156,8 @@ fn push_command_stage(
     let args: Vec<SsaValue> = c.args.iter().map(|a| arg_to_value(a, state)).collect();
     // DD#99: a `write` stage is an `echo -n` stage (see rewrite_write_as_echo).
     let (command, args) = super::cmd_handlers::rewrite_write_as_echo(name, args);
-    let (stage, args) = command_pipeline_stage(command, args, &scoped, ssa, state, idx);
-    stages.push((stage, args, redirects));
-}
-
-fn prepare_stage_redirects(
-    source: NodeSource,
-    redirects: Vec<Redirect>,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: &mut BlockId,
-) -> (Vec<Redirect>, Vec<Redirect>) {
-    if super::statements::redirect_targets_execute(&redirects) {
-        ssa.record_stage_redirects(
-            source,
-            StageRedirectTiming::AfterArguments,
-            vec![false; redirects.len()],
-        );
-        (vec![], redirects)
-    } else {
-        let (redirects, spilled) = spill_scalar_redirect_targets(&redirects, ssa, state, block);
-        ssa.record_stage_redirects(source, StageRedirectTiming::BeforeArguments, spilled);
-        (redirects, vec![])
-    }
+    let (stage, args) = command_pipeline_stage(command, args, redirects, ssa, state, idx);
+    stages.push((stage, args));
 }
 
 /// `cmd1 | ... | while readline var` or `cmd1 | ... | read arr`, each
@@ -1190,18 +1168,12 @@ fn handle_pipe_while_or_array_read(
     last: FinalStage,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    mut block: BlockId,
+    block: BlockId,
 ) -> BlockId {
     super::statements::restart_scratch_statement(last.body, ssa, state, block);
     let site = state.next_reader_site;
     state.next_reader_site += 1;
-    let pipeline = build_pipeline_inst(
-        &p.commands[..p.commands.len() - 1],
-        ssa,
-        state,
-        &mut block,
-        Some(site),
-    );
+    let pipeline = build_pipeline_inst(&p.commands[..p.commands.len() - 1], ssa, state, Some(site));
     ssa.block_mut(block).insts.push(pipeline);
     lower_pipe_consumer(ssa, state, block, site, last, |ssa, state, block| {
         lower_one(last.body, ssa, state, block)
@@ -1261,21 +1233,19 @@ fn handle_lastpipe_read(
     last: FinalStage,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    mut block: BlockId,
+    block: BlockId,
 ) -> BlockId {
     super::statements::restart_scratch_statement(last.body, ssa, state, block);
     let producers = &p.commands[..p.commands.len() - 1];
     let site = state.next_reader_site;
     state.next_reader_site += 1;
-    let pipeline = build_pipeline_inst(producers, ssa, state, &mut block, Some(site));
+    let pipeline = build_pipeline_inst(producers, ssa, state, Some(site));
     ssa.block_mut(block).insts.push(pipeline);
     lower_pipe_consumer(ssa, state, block, site, last, |ssa, state, block| {
         let target = state.define(&crate::ir::readline_target(&command.args));
         ssa.block_mut(block).insts.push(SsaInst::ReadLine {
             target,
             fd: reader_pipe_fd(site),
-            redirects: vec![],
-            checked: state.suppressed == 0,
         });
         block
     })
@@ -1289,9 +1259,9 @@ fn handle_regular_pipeline(
     p: &Pipeline,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    mut block: BlockId,
+    block: BlockId,
 ) -> BlockId {
-    let pipeline = build_pipeline_inst(&p.commands, ssa, state, &mut block, None);
+    let pipeline = build_pipeline_inst(&p.commands, ssa, state, None);
     ssa.block_mut(block).insts.push(pipeline);
     block
 }
@@ -1300,49 +1270,71 @@ fn handle_regular_pipeline(
 /// masks. DD#55: a `-`-suppressed stage still RUNS (real pipe stage) — only its
 /// status is excluded from the aggregate. DD#70: a `!`-negated stage runs with
 /// its status inverted. One source stage may lower to several SSA stages
-/// (function inlining), so each added stage inherits the mask.
+/// (function inlining), so each added stage inherits the mask. `checked` is
+/// the pipeline's own; the stage child reports a failure only beneath it.
 #[allow(clippy::too_many_arguments)]
 fn push_pipeline_stage(
     cmd: &Statement,
     idx: usize,
+    checked: bool,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: &mut BlockId,
-    stages: &mut Vec<(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)>,
+    stages: &mut Vec<(String, Vec<SsaValue>)>,
     suppressed: &mut Vec<bool>,
     negated: &mut Vec<bool>,
 ) {
     let (unwrapped, is_suppressed, is_negated) = cmd.stage_marks();
     let stages_before = stages.len();
-    lower_one_pipeline_stage(unwrapped, idx, ssa, state, block, stages);
+    lower_stage_child(checked && !is_suppressed, state, |state| {
+        lower_one_pipeline_stage(unwrapped, idx, ssa, state, stages)
+    });
     suppressed.resize(stages.len(), false);
     negated.resize(stages.len(), false);
     suppressed[stages_before..].fill(is_suppressed);
     negated[stages_before..].fill(is_negated);
 }
 
+/// A stage is a process of its own, so what its child lowers answers to the
+/// stage's status alone: `checked` when the parent checks it, beneath no `-`
+/// of its own and outside any condition. The child's redirect open failure
+/// and its command's own failure are then reported exactly when a direct
+/// stage's are (DD#55, DD#130), whatever the parent's condition or the
+/// called function's class. Operand lifts and function bodies clear the
+/// counter again, so they stay checked (DD#55 2026-10-30).
+fn lower_stage_child<T>(
+    checked: bool,
+    state: &mut VersionState,
+    lower: impl FnOnce(&mut VersionState) -> T,
+) -> T {
+    let context = std::mem::take(&mut state.result_context);
+    let suppressed = std::mem::replace(&mut state.suppressed, u32::from(!checked));
+    let lowered = lower(state);
+    state.suppressed = suppressed;
+    state.result_context = context;
+    lowered
+}
+
 /// Lower a single (already `-`/`!`-peeled) pipeline stage into `stages`.
 /// It is always a `Command`: an external or builtin becomes a direct stage,
-/// or a forked child when an argument needs lifting (see
-/// `command_pipeline_stage`); a function call becomes a forked child
+/// or a forked child when it carries a redirect or an argument needs lifting
+/// (see `command_pipeline_stage`); a function call becomes a forked child
 /// (see `build_function_pipeline_stage`). The parser rejects every compound
-/// stage.
+/// stage. DD#86 rule 10: the stage's redirects open in its child, after its
+/// arguments, as a standalone command's do.
 fn lower_one_pipeline_stage(
     stmt: &Statement,
     idx: usize,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: &mut BlockId,
-    stages: &mut Vec<(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)>,
+    stages: &mut Vec<(String, Vec<SsaValue>)>,
 ) {
     let (inner, redirects) = match &stmt.kind {
-        StmtKind::Redirected(r) => (&r.body.kind, r.redirects.clone()),
-        other => (other, vec![]),
+        StmtKind::Redirected(r) => (&r.body.kind, r.redirects.as_slice()),
+        other => (other, &[][..]),
     };
     let StmtKind::Command(c) = inner else {
         unreachable!("{COMPOUND_STAGE_IS_REJECTED_AT_PARSE}");
     };
-    let redirects = prepare_stage_redirects(stmt.source, redirects, ssa, state, block);
     push_command_stage(c, redirects, idx, ssa, state, stages);
 }
 
@@ -1407,16 +1399,14 @@ fn build_function_pipeline_stage(
 
 /// A resolved command's pipeline stage, as the `(name, args)` it contributes
 /// to [`SsaInst::Pipeline`]. A direct stage's arguments are evaluated by
-/// codegen where it forks, with no block to lift into, so when an argument
+/// codegen where it forks, with no block to lift into. So when an argument
 /// needs lifting ([`needs_lift`]: a function call, or a capture codegen cannot
-/// evaluate in place) the stage forks a child of its own instead, recorded in
-/// [`SsaProgram::compound_stages`] as a function stage is, and takes no
-/// arguments. The child lifts the arguments and then runs the command as a
-/// direct stage would: `echo` and `:` in place, anything else by exec. The
-/// Legacy simple stage redirects still apply before the child's entry.
-/// Executable target indices instead use the ordinary argument-first scope
-/// inside the child; they must never execute in the parent. The broader
-/// simple-redirect timing migration is owned by q-stage-capture-redirect-order.
+/// evaluate in place), or the stage carries a redirect, the stage forks a
+/// child of its own instead, recorded in [`SsaProgram::compound_stages`] as a
+/// function stage is, and takes no arguments. The child lifts and retains the
+/// arguments, then opens each redirect in source order (DD#86 rule 10), and
+/// runs the command as a direct stage would: `echo` and `:` in place,
+/// anything else by exec. Nothing of the stage runs in the parent.
 fn command_pipeline_stage(
     command: String,
     args: Vec<SsaValue>,
@@ -2040,13 +2030,16 @@ fn capture_isolated_into(
     producer: &Producer,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
-    mut block: BlockId,
+    block: BlockId,
 ) -> BlockId {
     let result_context = std::mem::take(&mut state.result_context);
     let (stage, negated) = isolated_stage(producer.statement(), state);
     let (call, _, _) = stage.stage_marks();
+    let checked = !producer.status_consumed() && state.suppressed == 0;
     let mut stages = Vec::new();
-    lower_one_pipeline_stage(call, 0, ssa, state, &mut block, &mut stages);
+    lower_stage_child(checked, state, |state| {
+        lower_one_pipeline_stage(call, 0, ssa, state, &mut stages)
+    });
     let capture_source = ssa.capture_source(Some(source));
     state.record_capture_result(Some(source), CaptureResultKind::Stdout);
     let target = state.define_replacement(target_name);
@@ -2056,7 +2049,7 @@ fn capture_isolated_into(
             target,
             source: capture_source,
         },
-        checked: !producer.status_consumed() && state.suppressed == 0,
+        checked,
         suppressed: vec![],
         negated: vec![],
     });
@@ -2174,7 +2167,7 @@ mod invariant_tests {
     #[test]
     #[should_panic(expected = "SB4022 rejects one at parse")]
     fn a_compound_pipeline_stage_is_a_loud_ice() {
-        let (mut ssa, mut state, mut block) = fixtures();
+        let (mut ssa, mut state, _) = fixtures();
         let mut stages = vec![];
         let stmt = Statement::new(
             StmtKind::Pipeline(Pipeline {
@@ -2183,7 +2176,7 @@ mod invariant_tests {
             }),
             Span::new(1, 1),
         );
-        lower_one_pipeline_stage(&stmt, 0, &mut ssa, &mut state, &mut block, &mut stages);
+        lower_one_pipeline_stage(&stmt, 0, &mut ssa, &mut state, &mut stages);
     }
 
     /// `a | ! while …` is SB4083 at parse (DD#143 refuses a loop as `!`'s

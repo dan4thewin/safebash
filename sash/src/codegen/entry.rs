@@ -328,19 +328,12 @@ fn emit_block_entry_hooks(ctx: &mut EmitCtx, label: &str) {
 /// Emit all instructions in a block; return true if any instruction
 /// terminated the block early (e.g. `exit`).
 fn emit_block_insts(ctx: &mut EmitCtx, ssa_block: &BasicBlock) -> bool {
-    // DD#55: the instruction in condition position has its redirect open(2)
-    // failure caught by if/||/while, not aborted; DD#130's other handled
-    // contexts reach the guard as a clear `checked` instead.
-    // `ssa::condition_inst_index` is shared with emit_c so the two backends
-    // cannot disagree about which instruction that is.
-    let cond_idx = crate::ssa::condition_inst_index(ssa_block);
     for (idx, inst) in ssa_block
         .insts
         .iter()
         .enumerate()
         .filter(|(_, inst)| !matches!(inst, SsaInst::SourceOrigin(..)))
     {
-        let in_condition = cond_idx == Some(idx);
         if inst.emit(
             ctx.builder,
             ctx.module,
@@ -357,7 +350,6 @@ fn emit_block_insts(ctx: &mut EmitCtx, ssa_block: &BasicBlock) -> bool {
                 redirect_slots: ctx.redirect_slots,
                 program: ctx.program,
                 cl_blocks: ctx.cl_blocks,
-                in_condition,
                 recovery: ssa_block
                     .checked_failure_at(idx)
                     .map(|failed| ctx.cl_blocks[&failed]),

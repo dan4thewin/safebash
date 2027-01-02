@@ -1,45 +1,10 @@
 use super::{ensure, source_id, unique, Checked};
 use crate::tree::AnyNode;
-use crate::wire::ast::{ExprKind, Scalar, Source, Stmt, StmtKind};
+use crate::wire::ast::{ExprKind, Scalar, Stmt, StmtKind};
 use crate::wire::facts::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<'a> Checked<'a> {
-    fn validate_stage_redirect(
-        &self,
-        node: u64,
-        source: &Source,
-        target_count: usize,
-    ) -> Result<(), String> {
-        self.tree.source(source)?;
-        ensure(
-            source_id(source)? == node,
-            "stage redirect source disagrees",
-        )?;
-        let AnyNode::Stmt(stmt) = self.tree.get(node)? else {
-            return Err("stage redirect source is not a statement".into());
-        };
-        let StmtKind::Redirected { redirects, .. } = &stmt.kind else {
-            return Err("stage redirect source is not redirected".into());
-        };
-        ensure(
-            target_count == redirects.len() && !redirects.is_empty(),
-            "stage redirect target count disagrees",
-        )
-    }
-
-    pub(super) fn validate_stage_redirects(&self) -> Result<(), String> {
-        for (&node, plan) in &self.stage_redirects {
-            self.validate_stage_redirect(node, &plan.source, plan.parent_targets.len())?;
-            ensure(
-                plan.timing != StageRedirectTiming::AfterArguments
-                    || !plan.parent_targets.iter().any(|parent| *parent),
-                "after-argument stage redirect has a parent target",
-            )?;
-        }
-        Ok(())
-    }
-
     pub(super) fn validate_exec_targets(&self) -> Result<(), String> {
         for (&node, target) in &self.exec_targets {
             self.tree.source(&target.source)?;

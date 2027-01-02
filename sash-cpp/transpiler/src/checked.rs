@@ -126,7 +126,6 @@ pub(crate) struct Checked<'a> {
     pub integers: BTreeMap<u64, &'a IntegerOperand>,
     pub defaults: BTreeMap<u64, &'a i64>,
     pub for_bindings: BTreeMap<u64, &'a Scalar>,
-    pub stage_redirects: BTreeMap<u64, &'a StageRedirects>,
     pub exec_targets: BTreeMap<u64, &'a ExecTarget>,
     pub acquisitions: BTreeMap<u64, &'a Acquisition>,
     pub transfers: BTreeMap<u64, &'a LoopTransfer>,
@@ -207,11 +206,6 @@ impl<'a> Checked<'a> {
             integers: rows(&facts.types.integer_operands, &tree, "integer operand")?,
             defaults: rows(&facts.types.checked_defaults, &tree, "checked default")?,
             for_bindings: rows(&facts.types.for_bindings, &tree, "for binding")?,
-            stage_redirects: rows(
-                &facts.native_lowering.stage_redirects,
-                &tree,
-                "stage redirects",
-            )?,
             exec_targets: rows(&facts.native_lowering.exec_targets, &tree, "exec target")?,
             acquisitions: rows(&facts.acquisitions, &tree, "acquisition")?,
             transfers: rows(&facts.loop_transfers, &tree, "loop transfer")?,
@@ -232,7 +226,6 @@ impl<'a> Checked<'a> {
         self.validate_capture_results()?;
         self.validate_transfers()?;
         self.validate_lowering()?;
-        self.validate_stage_redirects()?;
         self.validate_exec_targets()?;
         self.validate_descriptors()?;
         Ok(self)

@@ -136,7 +136,7 @@ on a consequential fork violates Decision authority.
   (`docs/sash-expand.1`, DD54); its real-CLI tests live in `sash-expand/tests`
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
 - **sash-cpp/** — in-tree C++17 runtime and source-shaped transpiler. Its
-  independent Rust consumer reads the shared JSON IR version 15, without
+  independent Rust consumer reads the shared JSON IR version 16, without
   importing compiler internals. `sash-cpp/transpiler/README.md` defines its
   bounded capability manifest; adoption acceptance is tracked in journal 724.
   Its tests run from `sash-cpp/` (`mk -p 1 test`, `mk -p 1 slice-test`; see

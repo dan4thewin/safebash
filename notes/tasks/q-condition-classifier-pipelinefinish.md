@@ -105,4 +105,45 @@ between blocks" is therefore no longer literally true, though the invariant
 appears to hold because the tail keeps its terminator. SignalCheckpoint is now
 explicitly `false` (09a5bd49, DD128), so that part of "Related" is moot.
 
-FLAG for DG: the choice among (a), (b) and (c) is pending.
+~~FLAG for DG: the choice among (a), (b) and (c) is pending.~~ Superseded
+by the 2027-01-02 note below.
+
+## Note, 2027-01-02 (journal 758): the arm is reachable, so (a) would ICE
+
+- Journal 758 deleted `ssa::condition_inst_index` and its callers in native,
+  C and `attempts.rs`; neither backend scans for the condition instruction
+  now. The scan that remains is `ssa::condition_operand_index`
+  (ssa.rs:2365), through `uncheck_last_condition_inst`
+  (transform/entry.rs:250). Its callers are `mark_unchecked_in_conditions`
+  (entry.rs:229, on `Branch` and `Loop` blocks), `lower_return_producer`
+  (statements.rs:237) and `finish_list_right` (statements.rs:906). I have
+  not re-measured the placement argument above for them.
+- "Why it cannot be reached" misses two per-instruction callers. Each
+  classifies every live instruction that its earlier arms do not match,
+  after reader cleanup installs the finishes, whatever the block's
+  terminator:
+  - `regex_proof.rs:609`, `Checker::ordinary_instruction`, since ebdf18bf
+    (2026-11-17);
+  - `ssa_taint.rs:560`, `TaintOutcomes::instruction`, since d518b2f1
+    (2026-11-21). It walks instructions only in a process that holds an
+    attempt (`check_process_uses`).
+- Measured with a probe on the arm, restored byte-for-byte afterwards:
+  - `/bin/printf "y\n" | while readline b { attest b [[ -n $b ]]; echo "B=$b" }`
+    reaches it through `regex_proof`, with or without `--no-taint`. With
+    the arm panicking, that program is an ICE (exit 101). `echo hi` does not
+    reach it.
+  - The same reader in an ERR handler after `: leaf`, an attempt, also
+    reaches it through `ssa_taint` (`check_handler`, `check_process_uses`).
+- For those two callers `true` resets the tracked outcome: both `reset(None)`s
+  merge the two outcomes, so a test's per-outcome facts do not survive the
+  finish. By my reading that can only lose precision, never admit more.
+
+So (a) as written is not available: it would ICE on every reader pipeline.
+(b) is no longer unexercised. It is the answer the function's doc states, a
+write of the test result, in the scan and in both flow passes. (c) keeps the
+conservative answer. A variant of (a) could put the ICE in the scan alone,
+where the placement argument applies, with the classifier answering (b) or
+(c). My recommendation is now (b); the arm is warm, and AGENTS.md's rule
+gives a reachable arm its correct answer.
+
+FLAG for DG: the choice is now among (b), (c) and the scan-only variant of (a).

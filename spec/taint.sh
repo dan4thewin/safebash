@@ -4421,10 +4421,9 @@ echo "${line:!} ${a[0]:!} $m ${n:!}"'
     && $err == *":10:1: error [SB5114] \`bump\`, called here with \`n\` undisposed (acquired at 9:1), reports at 3:18: write to 'n' while it holds"* ]]
 chk dispose.14
 
-# dispose.15 rule 9 analyses DG's arguments-first order (2026-11-07): the
-# argument's capture writes `x` before the target's forced read can dispose of
-# it. The runtime still reads a scalar target early
-# (q-stage-capture-redirect-order), so this can only over-refuse
+# dispose.15 rule 9 follows DG's arguments-first order (2026-11-07; DD#86
+# rule 10): the argument's capture writes `x` before the target's forced read
+# can dispose of it, and the runtime reads the target in that order too
 run_sash 'str x=$(arg 1 "fallback")
 fn setx { x=changed; echo y }
 /bin/echo "$(setx)" > "${x:!?missing}"'

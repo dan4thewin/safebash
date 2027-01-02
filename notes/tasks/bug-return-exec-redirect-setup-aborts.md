@@ -53,7 +53,8 @@ Evidence: session `50f05e21-e838-4197-bd58-4b355f8ff3c5`,
 `draft-native-observations/results.json`, `cpp-forward.run` evidence
 under that directory, and the reduced `forward-setup.sb`.
 Coordinate with [recoverable file failures](recoverable-file-failures.md)
-and the separately owned [arguments-first repair](q-stage-capture-redirect-order.md).
+and the separately owned [arguments-first repair](q-stage-capture-redirect-order.md),
+which landed in journal 758.
 
 ## Ordinary external forwarding: 2026-12-06 measurement
 

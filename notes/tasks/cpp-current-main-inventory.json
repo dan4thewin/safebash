@@ -22,8 +22,8 @@
   ],
   "pending_native": [
     {
-      "rule": "Source-order value stabilization and arguments-first attached redirects have native implementation owners. DG explicitly selected arguments-first throughout C++ now; do not add ordinary timing facts to reproduce native partial-lifting defects or claim the native owners are complete.",
-      "evidence": ["notes/tasks/q-capture-hoisting-order.md", "notes/tasks/q-stage-capture-redirect-order.md"],
+      "rule": "Source-order value stabilization has a native implementation owner. Arguments-first attached redirects landed natively in journal 758, which retired JSON16's stage timing rows; C++ already applied that order. Do not add ordinary timing facts to reproduce native partial-lifting defects or claim the value-stabilization owner is complete.",
+      "evidence": ["notes/tasks/q-capture-hoisting-order.md", "notes/journal/758-one-order-for-every-redirect.md"],
       "owner": "notes/tasks/ir-checked-source-facts.md"
     },
     {
@@ -107,9 +107,9 @@
       "owner": "notes/tasks/ir-checked-source-facts.md"
     },
     "fd": {
-      "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body. CheckedSource retains that descriptor vector after source checking, including unused functions, nested captures, handlers, dup sources and literal close operands. Native lowering consumes it and JSON9 exports it independently of SsaProgram.user_fds; no exporter-private scan is needed. Actual stage preparation retains source-linked timing and per-target parent-snapshot observations. JSON9 keeps those schema-checked rows, but they do not direct C++ evaluation placement.",
+      "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body. CheckedSource retains that descriptor vector after source checking, including unused functions, nested captures, handlers, dup sources and literal close operands. Native lowering consumes it and JSON9 exports it independently of SsaProgram.user_fds; no exporter-private scan is needed. JSON16 retired the stage timing and parent-snapshot rows: native now applies every attached redirect, a stage's included, after its arguments (DD#86 rule 10, journal 758).",
       "missing": "The generated driver consumes source-FD reservations before private allocation and through handlers; close operands must occur in that set. Every admitted command/stage/function/reader retains arguments before sequential target evaluation/application. Reader redirects suspend lexical pipe input and separate setup from callback/body errors. Lazy fd-only exec snapshots all declared destinations first, evaluates each target at its turn, and commits bindings/invoker snapshots atomically. Operand failures propagate while descriptors roll back; earlier file effects remain. No ordinary timing table is needed. Private descriptors remain runtime-owned; unsupported capture compositions still refuse.",
-      "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds", "sash/src/lib.rs#CheckedSource", "sash/src/lib.rs#prepare_source", "sash/src/transform/entry.rs#ir_to_ssa_typed", "sash/src/lib.rs#prepared_frontend_program_properties_ignore_native_copies", "sash/src/lib.rs#prepared_source_retains_checked_joins", "sash/src/lib.rs#prepared_native_properties_use_retained_source_facts", "sash/src/ssa.rs#StageRedirects", "sash/src/transform/stmt_handlers.rs#prepare_stage_redirects", "sash/src/transform/statements.rs#spill_scalar_redirect_targets", "sash/src/lib.rs#PreparedProgram", "sash/src/emit_ir/facts.rs#emit"],
+      "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds", "sash/src/lib.rs#CheckedSource", "sash/src/lib.rs#prepare_source", "sash/src/transform/entry.rs#ir_to_ssa_typed", "sash/src/lib.rs#prepared_frontend_program_properties_ignore_native_copies", "sash/src/lib.rs#prepared_source_retains_checked_joins", "sash/src/lib.rs#prepared_native_properties_use_retained_source_facts", "sash/src/transform/statements.rs#spill_scalar_redirect_targets", "sash/src/lib.rs#PreparedProgram", "sash/src/emit_ir/facts.rs#emit"],
       "owner": "notes/tasks/ir-checked-source-facts.md"
     },
     "validation": {

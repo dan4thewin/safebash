@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 15
+WIRE_VERSION = 16
 EXPECTED = {
     "readable-report": b"reports/daily.txt: 8\n",
     "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"
@@ -353,13 +353,6 @@ FILES = {
     "exec-setup": {"first.out": b"", "later.out": None, "unused": None},
     "exec-redirect-failure": {"replacement.err": b""},
     "exec-argument-order": {"argument.out": b"keep\n"},
-}
-NATIVE_FILES = {
-    "redirect-argument-order": {"argument.out": b""},
-    "redirect-partial-order": {"argument.out": b""},
-    "pipeline-redirect-before-arguments": {"early.err": b"", "early.out": b""},
-    "pipeline-redirect-builtin-arguments": {"early.err": b"", "early.out": b""},
-    "exec-argument-order": {"argument.out": b""},
 }
 NATIVE_EXPECTED = {
     # Native map conversion reads dense indices, not present sparse elements.
@@ -756,7 +749,7 @@ def execute(binaries, *, native=False):
                          env=ENVIRONMENTS.get(name))
             check_timestamps(timestamps, label)
         check_result(name, args, status, diagnostic, result, native=native)
-        files = NATIVE_FILES.get(name, FILES.get(name, {})) if native else FILES.get(name, {})
+        files = FILES.get(name, {})
         if name == "redirected-barriers":
             files = {"called.out": None if args == ["operand"] else b"inside:plain\n"}
         for filename, contents in files.items():

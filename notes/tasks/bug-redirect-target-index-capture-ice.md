@@ -93,7 +93,7 @@ has its own task below; it was not repaired as part of this closeout.
 
 The original alternatives below are historical. The ordering question has
 since been settled by DD86; its independent general implementation owner is
-`q-stage-capture-redirect-order`.
+`q-stage-capture-redirect-order`, which landed it in journal 758.
 
 ## Original alternatives
 

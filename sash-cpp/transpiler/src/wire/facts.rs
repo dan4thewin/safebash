@@ -237,7 +237,6 @@ record!(NativeLowering {
     private_initializations: Vec<PrivateInitialization>,
     scratch_constructions: Vec<ScratchConstruction>,
     capture_results: Vec<NodeFact<CaptureResult>>,
-    stage_redirects: Vec<NodeFact<StageRedirects>>,
     exec_targets: Vec<NodeFact<ExecTarget>>,
     handler_inputs: Vec<HandlerInputs>,
     observations: Vec<Observation>,
@@ -277,15 +276,6 @@ record!(CaptureResult {
     result: CaptureKind
 });
 tagged!(CaptureKind { Value { r#type: Scalar }, Stdout {} });
-record!(StageRedirects {
-    source: Source,
-    timing: StageRedirectTiming,
-    parent_targets: Vec<bool>,
-});
-choices!(StageRedirectTiming {
-    BeforeArguments,
-    AfterArguments
-});
 record!(ExecTarget {
     source: Source,
     path: String,

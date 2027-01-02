@@ -1060,7 +1060,8 @@ DG 2026-10-28: F2 lands without the B82 wrap and without specs that pin
     redirects in both contexts on 2026-11-07 (DD86, journal 585).
     `q-stage-capture-redirect-order` is now an open implementation bug;
     the repair must retain B81's stage-child evaluation and the pipeline
-    plumbing that precedes it.
+    plumbing that precedes it. It landed in journal 758, retaining both;
+    stgarg.33-35 were retired there and stgarg.38-40 succeed them.
 - [x] **B82** (open; DD55). A stage's suppression is not threaded into
   `build_function_pipeline_stage` or into B81's child; both backends ICE.
   - Not ported with F2: the trialed wrap would cement `-` reaching into a

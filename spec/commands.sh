@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup commands
-plan=235
+plan=243
 echo "1..$plan" >&3
 
 set +e
@@ -1587,6 +1587,77 @@ run_sash 'fn f { - f > rarg.out }; f'
    && $err != *panicked* ]]; chk rarg.9
 
 rm -f rarg.out
+
+# rarg.10-17: DD#86 rule 10 (DG, 2026-11-07). A command evaluates its
+# arguments, then evaluates and applies each redirect in source order, then
+# runs. Until journal 758 only a capture ran first: a target was read, and
+# opened, before the command's other arguments.
+
+# rarg.10 an external's target is read after its arguments ran
+run_sash 'str y=a
+fn sety { y=b; echo v }
+/bin/echo "$(sety)" > "${y:?m}.rarg"'
+[[ $rc = 0 && -z $out && -z $err && -z $rerr && ! -e a.rarg \
+   && $(<b.rarg) = v ]]; chk rarg.10
+rm -f a.rarg b.rarg
+
+# rarg.11 ... a builtin's
+run_sash 'str y=a
+fn sety { y=b; echo v }
+echo "$(sety)" > "${y:?m}.rarg"'
+[[ $rc = 0 && -z $out && -z $err && -z $rerr && ! -e a.rarg \
+   && $(<b.rarg) = v ]]; chk rarg.11
+rm -f a.rarg b.rarg
+
+# rarg.12 ... and a function call's
+run_sash 'str y=a
+fn sety { y=b; echo v }
+fn show { echo "$1" }
+show "$(sety)" > "${y:?m}.rarg"'
+[[ $rc = 0 && -z $out && -z $err && -z $rerr && ! -e a.rarg \
+   && $(<b.rarg) = v ]]; chk rarg.12
+rm -f a.rarg b.rarg
+
+# rarg.13 an argument's failure comes before the target is opened
+printf 'keep\n' > keep.rarg
+run_sash 'str u=
+/bin/echo "${u:?boom}" > keep.rarg'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *boom* \
+   && $(<keep.rarg) = keep ]]; chk rarg.13
+
+# rarg.14 ... an arithmetic argument's too, under a builtin
+run_sash 'int z=0
+echo "$(( 1 / z ))" > keep.rarg'
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"division by zero"* \
+   && $(<keep.rarg) = keep ]]; chk rarg.14
+rm -f keep.rarg
+
+# rarg.15 redirects open in order, each target evaluated beneath the ones
+#         before it, and what one opened stays when a later one fails
+run_sash 'str y=
+/bin/echo hi > first.rarg 2> "${y:?unset}"
+echo unreached'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *unset* && -f first.rarg \
+   && ! -s first.rarg ]]; chk rarg.15
+rm -f first.rarg
+
+# rarg.16 a capture's producer reads its target after its arguments ran
+SASH_CFLAGS=--no-taint run_sash 'str y=a
+fn sety { y=b; echo v }
+str x=$(/bin/echo "$(sety)" 2> "${y:?m}.rarg")
+echo "x=$x y=$y"'
+[[ $rc = 0 && $out = 'x=v y=b' && -z $err && -z $rerr && ! -e a.rarg \
+   && -f b.rarg && ! -s b.rarg ]]; chk rarg.16
+rm -f a.rarg b.rarg
+
+# rarg.17 ... and an argument's failure comes before the producer opens it
+printf 'keep\n' > keep.rarg
+SASH_CFLAGS=--no-taint run_sash 'int z=0
+str x=$(/bin/echo "$(( 1 / z ))" 2> keep.rarg)
+echo "x=$x"'
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"division by zero"* \
+   && $(<keep.rarg) = keep ]]; chk rarg.17
+rm -f keep.rarg
 
 # ---- B20 (batch-531 port, F2): a background job whose fork fails is reported
 # like a pipeline whose construction fails (DD#55): `fork: <errno>`, status 1,

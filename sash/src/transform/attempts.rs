@@ -61,18 +61,9 @@ enum Failure {
 /// Only checks with an existing operational result belong here. Runtime-only
 /// guards (including reads, NUL, indices and `:?`) still terminate.
 /// Total over SsaInst on purpose — do not add a wildcard.
-fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
+fn recoverable(inst: &SsaInst) -> Option<Failure> {
     match inst {
-        SsaInst::Command {
-            kind,
-            checked,
-            redirects,
-            ..
-        } => command_failure(
-            kind,
-            *checked,
-            redirect_failure(redirects, in_condition, *checked),
-        ),
+        SsaInst::Command { kind, checked, .. } => command_failure(kind, *checked),
         SsaInst::Assign { value, .. } => unchecked_value_failure(value),
         SsaInst::Pipeline { checked, .. }
         | SsaInst::PipelineFinish { checked, .. }
@@ -80,12 +71,6 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
         SsaInst::GlobFill { checked, .. } => checked.then_some(Failure::Status),
         SsaInst::Attest { .. } => Some(Failure::Guard),
         SsaInst::AttestAll { if_form, .. } => (!if_form).then_some(Failure::Guard),
-        SsaInst::ReadLine {
-            redirects, checked, ..
-        }
-        | SsaInst::ReadArray {
-            redirects, checked, ..
-        } => redirect_failure(redirects, in_condition, *checked).then_some(Failure::Guard),
         SsaInst::SourceOrigin(..)
         | SsaInst::AttemptStart { .. }
         | SsaInst::AttemptEnd { .. }
@@ -104,6 +89,8 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
         | SsaInst::CaptureStart { .. }
         | SsaInst::CaptureEnd { .. }
         | SsaInst::RedirectPop { .. }
+        | SsaInst::ReadLine { .. }
+        | SsaInst::ReadArray { .. }
         | SsaInst::AttestRetag { .. } => None,
     }
 }
@@ -116,11 +103,7 @@ fn unchecked_value_failure(value: &SsaValue) -> Option<Failure> {
     .then_some(Failure::Status)
 }
 
-fn redirect_failure(redirects: &[Redirect], in_condition: bool, checked: bool) -> bool {
-    !redirects.is_empty() && !crate::ssa::redirect_failure_handled(in_condition, checked)
-}
-
-fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<Failure> {
+fn command_failure(kind: &BuiltinCmd, checked: bool) -> Option<Failure> {
     let checked_result = match kind {
         BuiltinCmd::Fail => return Some(Failure::Explicit),
         BuiltinCmd::Other | BuiltinCmd::Echo | BuiltinCmd::Cd | BuiltinCmd::Close => checked,
@@ -168,7 +151,7 @@ fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<F
         | BuiltinCmd::Basename
         | BuiltinCmd::Dirname => false,
     };
-    (checked_result || redirect).then_some(Failure::Guard)
+    checked_result.then_some(Failure::Guard)
 }
 
 pub(super) fn install(ssa: &mut SsaProgram) {
@@ -239,12 +222,10 @@ fn region(ssa: &SsaProgram, entry: BlockId, failed: BlockId) -> Vec<BlockId> {
 
 fn split_checks(ssa: &mut SsaProgram, mut id: BlockId, failed: BlockId) {
     loop {
-        let block = &ssa.blocks[&id];
-        let caught = condition_inst_index(block);
-        let next = live_insts(block)
+        let next = live_insts(&ssa.blocks[&id])
             .iter()
             .enumerate()
-            .find_map(|(i, inst)| recoverable(inst, caught == Some(i)).map(|kind| (i, kind)));
+            .find_map(|(i, inst)| recoverable(inst).map(|kind| (i, kind)));
         let Some((index, kind)) = next else { return };
         let normal = split_after(ssa, id, index);
         replace_failure_check(&mut ssa.block_mut(id).insts[index], kind);

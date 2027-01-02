@@ -172,7 +172,8 @@ Direct intrinsic value expressions retain their surrounding context.
 
 Attached-redirect timing is settled too: arguments first in both standalone
 commands and stages (DD86, 2026-11-07; journal 585).
-`q-stage-capture-redirect-order` owns that pending phase-order repair.
+`q-stage-capture-redirect-order` ~~owns that pending phase-order repair~~
+landed that phase-order repair in journal 758.
 Neither task permits captures-first evaluation of the words themselves or
 moving stage arguments back to the parent.
 

@@ -1189,16 +1189,12 @@ impl<'a> Interner<'a> {
         }
     }
 
-    fn intern_pipeline(
-        &mut self,
-        stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
-        capture: &PipelineCapture,
-    ) {
+    fn intern_pipeline(&mut self, stages: &[(String, Vec<SsaValue>)], capture: &PipelineCapture) {
         if capture.target().is_some() {
             self.intern("");
         }
-        for (name, args, redirects) in stages {
-            self.intern_command_parts(name, args, redirects, false);
+        for (name, args) in stages {
+            self.intern_command_parts(name, args, false);
         }
     }
 
@@ -1208,12 +1204,7 @@ impl<'a> Interner<'a> {
                 self.intern("");
             }
             SsaInst::Assign { value, .. } => self.intern_value(value),
-            SsaInst::Command {
-                name,
-                args,
-                redirects,
-                ..
-            } => self.intern_command_parts(name, args, redirects, true),
+            SsaInst::Command { name, args, .. } => self.intern_command_parts(name, args, true),
             SsaInst::Test(test_expr, _) => self.intern_test_expr(test_expr),
             SsaInst::Pipeline {
                 stages, capture, ..
@@ -1250,11 +1241,7 @@ impl<'a> Interner<'a> {
                     self.intern_value(value);
                 }
             }
-            SsaInst::ReadLine { redirects, .. }
-            | SsaInst::ReadArray { redirects, .. }
-            | SsaInst::RedirectPush { redirects, .. } => {
-                self.intern_redirect_targets(redirects);
-            }
+            SsaInst::RedirectPush { redirects, .. } => self.intern_redirect_targets(redirects),
             SsaInst::Attest { test, source, .. } | SsaInst::AttestAll { test, source, .. } => {
                 self.intern_test_expr(test);
                 let name = self.source_names.original(&source.name).to_string();
@@ -1264,23 +1251,16 @@ impl<'a> Interner<'a> {
         }
     }
 
-    /// Intern the name + each arg + each redirect target for a Command
-    /// or one stage of a Pipeline. Skip the bare-`[[` command name (it's
-    /// a sigil, not an executable path needing string interning).
-    fn intern_command_parts(
-        &mut self,
-        name: &str,
-        args: &[SsaValue],
-        redirects: &[crate::ir::Redirect],
-        skip_dbl_bracket: bool,
-    ) {
+    /// Intern the name + each arg for a Command or one stage of a
+    /// Pipeline. Skip the bare-`[[` command name (it's a sigil, not an
+    /// executable path needing string interning).
+    fn intern_command_parts(&mut self, name: &str, args: &[SsaValue], skip_dbl_bracket: bool) {
         if !(skip_dbl_bracket && name == "[[") {
             self.intern(name);
         }
         for a in args {
             self.intern_value(a);
         }
-        self.intern_redirect_targets(redirects);
     }
 
     fn intern_redirect_targets(&mut self, redirects: &[crate::ir::Redirect]) {
@@ -1729,8 +1709,8 @@ pub(super) fn init_undeclared_redirect_vars(
     }
 }
 
-/// Pre-scan: every name used as a redirect target, in a plain command or in
-/// any stage of a pipeline.
+/// Pre-scan: every name used as a redirect target. Every redirect list is a
+/// scope's (DD#86 rule 10), so each one is on a `RedirectPush`.
 fn collect_redirect_target_vars(program: &SsaProgram) -> std::collections::HashSet<String> {
     let mut refs: std::collections::HashSet<String> = std::collections::HashSet::new();
     let insts = program.blocks.values().flat_map(|b| b.insts.iter());
@@ -1740,16 +1720,13 @@ fn collect_redirect_target_vars(program: &SsaProgram) -> std::collections::HashS
     refs
 }
 
-/// The redirects an instruction carries: a plain command's own, or one list
-/// per pipeline stage. Naming them rather than looping inline keeps the walk
-/// above a single flat loop — per-arm `for`s are the nesting the cognitive
-/// metric charges for, and they say nothing about the shape.
-fn inst_redirects(inst: &SsaInst) -> Vec<&crate::ir::Redirect> {
+/// The redirects an instruction carries: only a scope's push has any.
+/// Naming them rather than matching inline keeps the walk above a single
+/// flat loop.
+fn inst_redirects(inst: &SsaInst) -> &[crate::ir::Redirect] {
     match inst {
-        SsaInst::Command { redirects, .. } => redirects.iter().collect(),
-        SsaInst::RedirectPush { redirects, .. } => redirects.iter().collect(),
-        SsaInst::Pipeline { stages, .. } => stages.iter().flat_map(|(_, _, r)| r.iter()).collect(),
-        _ => Vec::new(),
+        SsaInst::RedirectPush { redirects, .. } => redirects,
+        _ => &[],
     }
 }
 

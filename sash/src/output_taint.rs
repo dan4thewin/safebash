@@ -362,23 +362,6 @@ impl Feed {
     }
 }
 
-/// When a redirected command's arguments run, relative to its redirects.
-#[derive(Clone, Copy)]
-enum Evaluation {
-    /// First, as DG ruled for every command (DD#86, 2026-11-07): the
-    /// arguments, then each target with the redirects before it applied,
-    /// then the command beneath them all.
-    Statement,
-    /// A pipeline stage's, which native lowering still runs beneath the
-    /// stage's redirects when no target runs anything
-    /// (`notes/tasks/q-stage-capture-redirect-order.md`). Each effect comes
-    /// from the order that refuses more: a read there reads through the
-    /// redirects, as native has it, and the stdin given reaches a reader
-    /// there, as the ruling has it. Once native follows the ruling, a stage's
-    /// arguments run as a statement's do.
-    Stage,
-}
-
 /// Where a statement's fd 0 comes from, for DD#122's rule that the pipe into
 /// a forked pipeline stage after the first is read there.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -709,9 +692,7 @@ impl SiteCensus<'_> {
             StmtKind::Pipeline(p) if p.commands.len() > 1 => {
                 self.walk_pipeline(&p.commands, feed, owner);
             }
-            StmtKind::Redirected(r) => {
-                self.walk_redirected(r, feed, owner, Evaluation::Statement);
-            }
+            StmtKind::Redirected(r) => self.walk_redirected(r, feed, owner),
             StmtKind::List(l) if l.op == ListOp::Background => {
                 self.walk_stmt(&l.left, &feed.unpiped(), owner);
                 self.walk_stmt(&l.right, feed, owner);
@@ -815,19 +796,11 @@ impl SiteCensus<'_> {
     /// A redirected command runs its arguments, then each target with the
     /// redirects before it applied, then itself beneath them all, so a read
     /// of fd 0 there reads what a redirect of it names rather than the stdin
-    /// given. A bare `exec`'s redirect holds for the rest of the shell, taking
-    /// that stdin's place.
-    fn walk_redirected(&mut self, r: &Redirected, feed: &Feed, owner: &str, order: Evaluation) {
-        match order {
-            Evaluation::Statement => self.walk_operands(&r.body, feed, owner),
-            Evaluation::Stage => {
-                let arguments = Feed {
-                    stdin: feed.stdin.clone(),
-                    ..feed.beneath(&r.redirects)
-                };
-                self.walk_operands(&r.body, &arguments, owner);
-            }
-        }
+    /// given (DD#86 rule 10). A pipeline stage does the same in its child. A
+    /// bare `exec`'s redirect holds for the rest of the shell, taking that
+    /// stdin's place.
+    fn walk_redirected(&mut self, r: &Redirected, feed: &Feed, owner: &str) {
+        self.walk_operands(&r.body, feed, owner);
         for (index, redirect) in r.redirects.iter().enumerate() {
             let before = feed.beneath(&r.redirects[..index]);
             self.walk_target(&redirect.target, &before, owner);
@@ -865,18 +838,9 @@ impl SiteCensus<'_> {
         let mut upstream = feed.stdin.clone();
         for (index, stage) in stages.iter().enumerate() {
             let stage_feed = self.stage_feed(stages, index, feed, upstream, owner);
-            self.walk_stage(stage, &stage_feed, owner);
+            self.walk_stmt(stage, &stage_feed, owner);
             upstream = self.arrivals(stage, &stage_feed.stdin);
         }
-    }
-
-    /// A stage beneath its `-` or `!` mark. Its redirect is the one stage
-    /// lowering applies ([`Evaluation::Stage`]).
-    fn walk_stage(&mut self, stage: &Statement, feed: &Feed, owner: &str) {
-        if let StmtKind::Redirected(r) = &stage.stage_marks().0.kind {
-            return self.walk_redirected(r, feed, owner, Evaluation::Stage);
-        }
-        self.walk_stmt(stage, feed, owner);
     }
 
     /// A forked stage after the first has the pipe into it as fd 0; the

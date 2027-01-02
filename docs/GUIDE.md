@@ -127,7 +127,7 @@ source-shaped tree.
 The independent
 [`sash-to-cpp`](../sash-cpp/transpiler/README.md)
 Rust consumer and C++17 runtime live in-tree under `sash-cpp/`.
-The consumer reads the shared JSON15 contract without importing
+The consumer reads the shared JSON16 contract without importing
 compiler internals or linking the native runtime. Its supported slice emits
 real C++17 functions, typed references, structured control and private EXIT/ERR
 callbacks over the separate C++ runtime. The linked capability manifest, not
@@ -204,7 +204,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 15 links these source occurrences to the retained checked facts;
+version 16 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -835,9 +835,11 @@ arguments, evaluate and open each target in order, then run the body.
 Stage work stays in the child after plumbing; final readers stay parent-owned.
 Temporary scopes restore descriptors. FD-only `exec` keeps them only when
 all opens succeed, then rebinds diagnostic routing once; failure restores
-the opened prefix. DD119 still forbids a direct capture filename. This
-bounded repair does not complete the general stage-timing or inter-word
-capture-order tasks.
+the opened prefix. DD119 still forbids a direct capture filename. Every
+attached redirect, a stage's included, follows that order (DD#86 rule 10,
+[journal 758](../notes/journal/758-one-order-for-every-redirect.md)); the
+inter-word capture order remains
+[separately owned](../notes/tasks/q-capture-hoisting-order.md).
 
 EXIT and ERR are private generated callbacks over real global storage,
 with their own locals and entry status. Selection is by cause:
@@ -923,7 +925,7 @@ also reads. Executables do not embed the IR, which came to dominate their
 size (DD#109):
 `--emit-ir` on the extracted source, given the build's `--no-taint` and
 `--sysroot` options, recreates it, `NB` notes included.
-`--emit-ir` renders inert [JSON version 15](IR.md): the pre-binding
+`--emit-ir` renders inert [JSON version 16](IR.md): the pre-binding
 source-shaped tree plus linked compiler facts, after the shared SSA taint
 gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.

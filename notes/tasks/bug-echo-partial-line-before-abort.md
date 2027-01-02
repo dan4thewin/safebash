@@ -106,7 +106,8 @@ keep their status under DD55/DD130. No particular retry policy or new
 errno/status mapping was chosen by the single-write ruling.
 
 `q-capture-hoisting-order` owns general expression order;
-`q-stage-capture-redirect-order` owns stage redirect timing. Reuse their
+`q-stage-capture-redirect-order` ~~owns~~ landed stage redirect timing
+(journal 758). Reuse their
 ordered values and preserve their invariants. Staging bytes alone does
 not prove either repair, and their argument-order repairs alone do not
 prove a single write.

@@ -310,7 +310,7 @@ impl BuiltinCmd {
     /// *silently dropping* its redirect — `cd /tmp >f`, `exit 0 >f`,
     /// `close 9 >f`, `argv 1 a >f`, `unset m[k] >f`, `return 0 >f` and
     /// `if match … >f` all compiled clean and never opened the file. The
-    /// drop had two independent causes (a `_ => {}` in
+    /// drop had two independent causes (a `_ => {}` in the since-retired
     /// `attach_redirects_to_last_inst`, and codegen arms that took no
     /// `redirects` parameter at all), which is why the fix is a gate at parse
     /// rather than a patch at either site: reject here and neither site can
@@ -754,10 +754,10 @@ pub enum SsaInst {
         /// program path).
         kind: BuiltinCmd,
         args: Vec<SsaValue>,
-        redirects: Vec<crate::ir::Redirect>,
-        /// If true, nonzero exit status aborts the program (DD#55), and so
-        /// does a failed attached redirect (DD#130). False when a condition,
-        /// caught list or `return` consumes the status, or `-` discards it.
+        /// If true, nonzero exit status aborts the program (DD#55). False
+        /// when a condition, caught list or `return` consumes the status, or
+        /// `-` discards it. A command carries no redirect: its enclosing
+        /// [`SsaInst::RedirectPush`] scope opens each one (DD#86 rule 10).
         checked: bool,
     },
     /// Test expression from [[ ]]. Preserved through SSA so codegen
@@ -772,11 +772,6 @@ pub enum SsaInst {
     ReadLine {
         target: VarRef,
         fd: i64, // 0 = stdin
-        redirects: Vec<crate::ir::Redirect>,
-        /// A failed attached redirect aborts (DD#55/DD#130). False when `-`
-        /// discards or a consumer handles this read's status; see
-        /// [`redirect_failure_handled`].
-        checked: bool,
     },
     /// arr[i]=val or map[key]=val — subscript assignment
     SubscriptAssign {
@@ -818,16 +813,13 @@ pub enum SsaInst {
     /// DD#99 `read ARRAY`: slurp `fd` and split it on NUL into an indexed
     /// array. NUL is the only separator — there is no delimiter flag.
     ///
-    /// Carries its own `redirects` (as `ReadLine` does) so the DD#55
-    /// open(2) guard can wrap the read itself. Bracketing it with
-    /// `__redirect_push`/`__redirect_pop` instead would apply the fds but
-    /// leave a failed open unchecked — a missing file read as an empty array.
+    /// `read a < nosuch` is bracketed by a [`SsaInst::RedirectPush`] scope,
+    /// as every redirected command is. A failed open skips the read, so a
+    /// missing file never reads as an empty array; the scope's `checked`
+    /// decides whether that failure aborts.
     ReadArray {
         target: VarRef,
         fd: i64,
-        redirects: Vec<crate::ir::Redirect>,
-        /// As [`SsaInst::ReadLine`]'s `checked`.
-        checked: bool,
     },
     /// DD#63: `match S P ARR` out-array form. Fills `array` with
     /// `[whole, g1..gN]` (bash-parity length = group count + 1), clears it
@@ -905,28 +897,30 @@ pub enum SsaInst {
         buffered: bool,
         target: VarRef,
     },
-    /// Open a redirect *scope* around an inlined user-function body
-    /// (`f > out.txt`). Saves each affected fd, applies the redirects, and is
-    /// closed by the paired `RedirectPop` in the call's restore block.
+    /// Open one redirect of a command's *scope* (DD#86 rule 10). Every
+    /// redirected command — `echo`, `:`, `exec`, an external, a read, a
+    /// user-function call, or a pipeline stage in its forked child — has its
+    /// arguments evaluated and retained first. Then each redirect is a push,
+    /// its target evaluated and opened in source order, and the next push
+    /// sits in the block its success branches to. A failed open skips the
+    /// rest of the list and the command itself, to the paired `RedirectPop`s,
+    /// which restore each saved fd in reverse.
     ///
-    /// A plain command carries its redirects on the instruction itself, which
-    /// applies and restores them in one place. A function call cannot: the
-    /// body is inlined across several blocks, so there is no single
-    /// instruction to hang them on. Attaching them to each command in the
-    /// body instead would be wrong — `fn f { echo a; echo b }; f > out.txt`
-    /// must open `out.txt` (and truncate it) **once**, not once per command.
+    /// No single instruction could carry the list: a function body is
+    /// inlined across several blocks, and `fn f { echo a; echo b }; f >
+    /// out.txt` must open `out.txt` (and truncate it) **once**, not once per
+    /// command.
     ///
     /// `site` numbers the scope so the backends can give each one its own
     /// saved-fd slots; scopes nest (a redirected call inside a redirected
     /// call) exactly as captures do, and for the same reason the depth is
     /// static — sash inlines functions and rejects recursion (SB5037).
     ///
-    /// `checked` is DD#55: when true an `open(2)` failure writes the
-    /// `<argv0>: <path>: <reason>` diagnostic and aborts. When false the call
-    /// is in condition position, so the failure is *caught* — the scope sets
-    /// a false test result and the block branches past the body to the
-    /// `RedirectPop`, exactly as a failed open on a plain command in the same
-    /// position skips that command.
+    /// `checked` is DD#55/DD#130: when true an `open(2)` failure writes the
+    /// `<argv0>: <path>: <reason>` diagnostic and aborts, or transfers to an
+    /// ERR attempt. When false a consumer handles the command's status or `-`
+    /// discards it, so the failure is the command's result: the scope sets a
+    /// false test result and branches past the body.
     RedirectPush {
         site: u32,
         redirects: Vec<crate::ir::Redirect>,
@@ -942,9 +936,11 @@ pub enum SsaInst {
         fds: Vec<i64>,
         close: RedirectClose,
     },
-    /// Multi-stage pipeline: cmd1 | cmd2 | ...
+    /// Multi-stage pipeline: cmd1 | cmd2 | ... Each stage is a name and its
+    /// arguments. A redirected stage is always forked
+    /// ([`SsaProgram::compound_stages`]), and its child opens the scope.
     Pipeline {
-        stages: Vec<(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)>,
+        stages: Vec<(String, Vec<SsaValue>)>,
         capture: PipelineCapture,
         /// DD#55: if true, nonzero aggregate status aborts
         checked: bool,
@@ -1189,11 +1185,7 @@ impl SsaInst {
     fn reads(&self, propagation: bool) -> Vec<(TaintRead<'_>, String)> {
         match self {
             SsaInst::Command {
-                kind,
-                name,
-                args,
-                redirects,
-                ..
+                kind, name, args, ..
             } => {
                 // Deletion's first operand is storage identity, not a content read.
                 let args = if matches!(kind, BuiltinCmd::TableDelete | BuiltinCmd::TableDeleteIdx) {
@@ -1201,23 +1193,12 @@ impl SsaInst {
                 } else {
                     args.as_slice()
                 };
-                let mut v = value_reads(args, format!("an argument to '{}'", name));
-                v.extend(redirect_reads(
-                    redirects,
-                    format!("a redirect target of '{}'", name),
-                ));
-                v
+                value_reads(args, format!("an argument to '{}'", name))
             }
             SsaInst::Pipeline { stages, .. } => stages
                 .iter()
-                .flat_map(|(name, args, redirects)| {
-                    let mut v =
-                        value_reads(args, format!("an argument to '{}' in a pipeline", name));
-                    v.extend(redirect_reads(
-                        redirects,
-                        format!("a redirect target of '{}' in a pipeline", name),
-                    ));
-                    v
+                .flat_map(|(name, args)| {
+                    value_reads(args, format!("an argument to '{}' in a pipeline", name))
                 })
                 .collect(),
             // An attest predicate reads its tainted subject by design; see
@@ -1227,12 +1208,6 @@ impl SsaInst {
                 let mut v = Vec::new();
                 push_test_reads(t, &mut v);
                 v
-            }
-            SsaInst::ReadLine { redirects, .. } => {
-                redirect_reads(redirects, "a redirect target of `readline`".to_string())
-            }
-            SsaInst::ReadArray { redirects, .. } => {
-                redirect_reads(redirects, "a redirect target of `read`".to_string())
             }
             SsaInst::RedirectPush { redirects, .. } => {
                 redirect_reads(redirects, "a redirect target".to_string())
@@ -1360,6 +1335,8 @@ impl SsaInst {
             | SsaInst::CaptureStart { .. }
             | SsaInst::PipelineFinish { .. }
             | SsaInst::RedirectPop { .. }
+            | SsaInst::ReadLine { .. }
+            | SsaInst::ReadArray { .. }
             | SsaInst::SourceOrigin(..) => vec![],
         }
     }
@@ -1380,19 +1357,13 @@ impl SsaInst {
     /// `kind` via [`BuiltinCmd::from_name`]. Use this everywhere
     /// `SsaInst::Command { ... }` would otherwise be built so the
     /// `kind` field stays in sync with `name`.
-    pub fn command(
-        name: impl Into<String>,
-        args: Vec<SsaValue>,
-        redirects: Vec<crate::ir::Redirect>,
-        checked: bool,
-    ) -> Self {
+    pub fn command(name: impl Into<String>, args: Vec<SsaValue>, checked: bool) -> Self {
         let name = name.into();
         let kind = BuiltinCmd::from_name(&name);
         SsaInst::Command {
             name,
             kind,
             args,
-            redirects,
             checked,
         }
     }
@@ -1415,7 +1386,6 @@ impl SsaInst {
             name,
             kind,
             args,
-            redirects: vec![],
             checked,
         }
     }
@@ -2311,19 +2281,6 @@ pub(crate) struct CaptureResult {
     pub(crate) kind: CaptureResultKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StageRedirectTiming {
-    BeforeArguments,
-    AfterArguments,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StageRedirects {
-    pub(crate) source: crate::ir::NodeSource,
-    pub(crate) timing: StageRedirectTiming,
-    pub(crate) parent_targets: Vec<bool>,
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultContext {
     #[default]
@@ -2395,63 +2352,18 @@ pub enum Terminator {
     ChildExit,
 }
 
-/// DD#55: index of the instruction sitting in **condition position**, or
-/// `None` if this block has none.
-///
-/// A redirect `open(2)` failure on that instruction is *caught* by the
-/// enclosing construct rather than aborting the program, so both backends
-/// must agree on which instruction it is. They previously did not, and each
-/// disagreement was a bug:
-///
-/// - the terminator must be `Branch` **or** `Loop`. `if`/`&&`/`||` end in a
-///   `Branch`, `while`/`until` in a `Loop`; DD#55 lists them together as
-///   condition position. Native tested `Branch` alone, so a failed open in a
-///   `while` condition aborted instead of ending the loop.
-/// - the scan runs in reverse and **skips `__negate_test_result`** (and
-///   `until`'s `__invert_branch`). DD#70 places that sigil *after* the
-///   operand it negates, and DD#55 counts the operand of `!` as condition
-///   position. Both backends took the sigil for
-///   the condition, so `if ! cmd > /bad/f` aborted in both.
-/// - the scan stops at **every** instruction that sets the status
-///   ([`condition_operand_index`]). It stopped only at those that carry
-///   redirects, so `cmd > /bad/f; if [[ … ]]` passed over the `[[ … ]]` and
-///   caught `cmd`'s failed open instead of aborting.
-///
-/// That is also the instruction the transform unchecks, so a status the
-/// condition catches and a redirect failure it catches belong to one
-/// instruction. Only redirect guards read `in_condition`; selecting one that
-/// has none (a `[[ … ]]`, a `$?` assignment) flags nothing, which is right —
-/// the command before it is not in condition position.
-pub(crate) fn condition_inst_index(block: &BasicBlock) -> Option<usize> {
-    if !matches!(
-        block.terminator,
-        Terminator::Branch { .. } | Terminator::Loop { .. }
-    ) {
-        return None;
-    }
-    condition_operand_index(&block.insts)
-}
-
 /// DD#55: index of the instruction whose status a condition reads — the
 /// **last one in `insts` that sets the status** — or `None` if none does.
 ///
-/// Shared by both backends (through [`condition_inst_index`]) and by the
-/// transform, which clears that instruction's abort. Each used to scan for
-/// itself and pass over every instruction it did not list, so a `[[ … ]]`, a
-/// read or a `match` in condition position was skipped and the scan settled
-/// on whatever command preceded it: `cmd; if [[ … ]]` ignored `cmd`'s failure,
-/// and a failed capture in the test's operand never aborted.
+/// The transform clears that instruction's abort. It used to scan for itself
+/// and pass over every instruction it did not list, as the backends' own
+/// scans did, so a `[[ … ]]`, a read or a `match` in condition position was
+/// skipped and the scan settled on whatever command preceded it: `cmd; if [[
+/// … ]]` ignored `cmd`'s failure, and a failed capture in the test's operand
+/// never aborted. The scan runs in reverse and skips the `!` and `until`
+/// sigils, which DD#70 places after the operand they negate.
 pub(crate) fn condition_operand_index(insts: &[SsaInst]) -> Option<usize> {
     insts.iter().rposition(sets_condition_status)
-}
-
-/// DD#130: an attached redirect belongs to its operation's failure surface,
-/// so its recoverable open failure is handled exactly where the operation's
-/// own status is — in condition position, or wherever the transform built it
-/// unchecked because a caught list or `return` consumes that status or `-`
-/// discards it. Shared by both backends and the attempt installer.
-pub(crate) fn redirect_failure_handled(in_condition: bool, checked: bool) -> bool {
-    in_condition || !checked
 }
 
 /// Does `inst` set the status a following condition reads? `true` for exactly
@@ -2567,7 +2479,6 @@ pub struct SsaProgram {
     pub(crate) private_initializations: HashMap<VarRef, usize>,
     /// Actual value/stdout selections, not transport, verdict use or reachability.
     pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
-    pub(crate) stage_redirects: HashMap<crate::ir::NodeId, StageRedirects>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
@@ -2724,7 +2635,6 @@ impl SsaProgram {
             scratch_constructions: HashMap::new(),
             private_initializations: HashMap::new(),
             capture_results: HashMap::new(),
-            stage_redirects: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
             user_fds: Vec::new(),
@@ -2751,30 +2661,6 @@ impl SsaProgram {
             },
         );
         id
-    }
-
-    pub(crate) fn record_stage_redirects(
-        &mut self,
-        source: crate::ir::NodeSource,
-        timing: StageRedirectTiming,
-        parent_targets: Vec<bool>,
-    ) {
-        if parent_targets.is_empty() {
-            return;
-        }
-        if let Some(id) = source.id {
-            let fact = StageRedirects {
-                source,
-                timing,
-                parent_targets,
-            };
-            if let Some(previous) = self.stage_redirects.insert(id, fact.clone()) {
-                assert_eq!(
-                    previous, fact,
-                    "source stage redirect placement changed between lowerings"
-                );
-            }
-        }
     }
 
     pub(crate) fn new_checkpoint_block(&mut self, label: &str, kind: CheckpointKind) -> BlockId {
@@ -3011,10 +2897,7 @@ impl CompoundStages {
     }
 
     /// What a diagnostic calls each stage of a pipeline.
-    pub(crate) fn labels(
-        &self,
-        stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
-    ) -> Vec<String> {
+    pub(crate) fn labels(&self, stages: &[(String, Vec<SsaValue>)]) -> Vec<String> {
         stages
             .iter()
             .map(|stage| self.label(&stage.0).to_string())
@@ -4089,7 +3972,7 @@ mod condition_operand_tests {
     /// nothing, then unchecks and guards the same thing: nothing.
     #[test]
     fn an_assignment_to_status_is_the_condition_operand() {
-        let cmd = SsaInst::command("/bin/true", vec![], vec![], true);
+        let cmd = SsaInst::command("/bin/true", vec![], true);
         let assign = |name: &str| SsaInst::Assign {
             target: VarRef::new_typed(name, 1, VarType::Int),
             value: SsaValue::Literal("3".into()),

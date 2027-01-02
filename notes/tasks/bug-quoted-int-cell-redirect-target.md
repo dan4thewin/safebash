@@ -42,8 +42,8 @@ admission discrepancy, not an intentional C++ difference.
 Use the shared checked collection element type, including forwarded slots,
 rather than treating every cell as a potentially empty string. Preserve
 the normal taint and target-expression checks and actual evaluation order.
-The [general stage-order change](q-stage-capture-redirect-order.md) remains
-a separate owner.
+The [general stage-order change](q-stage-capture-redirect-order.md) ~~remains
+a separate owner~~ landed separately in journal 758.
 
 The completed [capture-index repair](bug-redirect-target-index-capture-ice.md)
 does not own this refusal: the measured indices above are arithmetic, not

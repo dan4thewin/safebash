@@ -691,8 +691,9 @@ body runs. Stage arguments remain in the child (DD122).
 An outer condition or `-` still does not handle failures inside argument
 captures or value calls. A recoverable redirect failure skips the command,
 not the argument effects that already happened; DD130's failure classes
-and restoration requirements remain. Enforcement of the timing rule is
-pending in `q-stage-capture-redirect-order` (journal 585).
+and restoration requirements remain. ~~Enforcement of the timing rule is
+pending in `q-stage-capture-redirect-order` (journal 585).~~ Enforced since
+journal 758 (`q-stage-capture-redirect-order`).
 
 <del>
 
@@ -1187,9 +1188,11 @@ it. That command's failure, and its redirect failure, went unchecked.
 The operand is now the **last instruction in the condition's block that sets
 the status** the block's `Branch` or `Loop` reads. `ssa::condition_operand_index`
 is the one definition. The transform clears the abort of that instruction
-only, and both backends treat that instruction's redirect alone as caught
-(`ssa::condition_inst_index`). Its classifier, `ssa::sets_condition_status`,
-is total over `SsaInst`.
+only~~, and both backends treat that instruction's redirect alone as caught
+(`ssa::condition_inst_index`)~~. Since journal 758 no backend scans for it:
+a redirect is a scope the transform builds, which records condition
+position on itself and on the command it brackets. The operand's
+classifier, `ssa::sets_condition_status`, is total over `SsaInst`.
 
 Behaviour that changes, all of it previously silent:
 

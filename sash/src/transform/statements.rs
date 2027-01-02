@@ -390,63 +390,39 @@ fn report_arity_defects(f: &Function, stmt: &Statement, state: &mut VersionState
     }
 }
 
-/// Statement wrapped in a redirect.
+/// Statement wrapped in a redirect. DD#86 rule 10: the command evaluates and
+/// retains its arguments, then applies each redirect in source order — its
+/// target evaluated, then opened — stopping at the first failure, and runs
+/// beneath them all. So the list is parked here, and the command's handler
+/// opens it as a scope once its arguments are prepared. A compound body
+/// cannot arrive (SB4021), and every head SB4046 admits
+/// ([`crate::resolve::head_may_take_redirect`]) takes the scope: `echo`,
+/// `write`, `:`, `exec` and externals in `emit_prepared_command`, the reads in
+/// `handle_read`, and a user function — the sanctioned spelling of a
+/// compound redirect — in `inline_function_body`.
 fn lower_redirected_stmt(
     r: &Redirected,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    mut block: BlockId,
+    block: BlockId,
 ) -> BlockId {
-    // Most bodies that reach here attach their redirects to the single inst
-    // they lower to. A compound body cannot reach here at all — the parser
-    // gives SB4021 for while/if/for/case/`{ }`, and SB4046 for a function
-    // definition, declaration, assignment, or a test that produces no output.
-    // DD#99 `read` lowers to `ReadArray`, which carries its own redirect list
-    // and therefore gets the DD#55 open(2) guard.
-    //
-    // A call to a user function is the exception: SB4021 tells the user to
-    // "wrap the compound in a function" precisely so it can be redirected, so
-    // `f > out.txt` is the sanctioned spelling of a compound redirect. Its
-    // body is inlined across several blocks and has no single inst to carry
-    // the list, so it gets a real scope — parked here and opened by
-    // `inline_function_call`, which holds those blocks. Executable indices
-    // likewise need a scope after argument preparation, not eager spilling.
     restart_scratch_statement(&r.body, ssa, state, block);
-    let (redirects, bracketed) = if redirect_targets_execute(&r.redirects) {
-        (r.redirects.clone(), true)
-    } else {
-        (
-            spill_scalar_redirect_targets(&r.redirects, ssa, state, &mut block).0,
-            body_calls_user_function(&r.body, state),
-        )
-    };
-    if bracketed {
-        state.pending_redirect_scope = Some(redirects.clone());
-    }
-
+    state.pending_redirect_scope = Some(r.redirects.clone());
+    let diagnostics = state.diagnostics.len();
     let pipe_reader = state.pipe_reader.take();
     let result_block = lower_one(&r.body, ssa, state, block);
     state.pipe_reader = pipe_reader;
-    // A rejected recursive call leaves its scope parked and emits no command.
-    // Discard it; only an unscoped command needs per-instruction redirects.
-    state.pending_redirect_scope = None;
-    if !bracketed {
-        attach_redirects_to_last_inst(ssa, result_block, &redirects);
-    }
+    // Only a refused call (SB5037) leaves its scope parked, with nothing
+    // lowered. Anything else would run the command without its redirects.
+    let parked = state.pending_redirect_scope.take();
+    assert!(
+        parked.is_none() || state.diagnostics.len() > diagnostics,
+        "ICE: {} redirect(s) were never opened — SB4021 and SB4046 admit a \
+         redirect only on a head that takes the parked scope \
+         (resolve::head_may_take_redirect)",
+        r.redirects.len()
+    );
     result_block
-}
-
-pub(super) fn redirect_targets_execute(redirects: &[Redirect]) -> bool {
-    let mut executes = false;
-    for redirect in redirects {
-        crate::ir::walk_expr_tree(&redirect.target, &mut |expr| {
-            executes |= matches!(
-                &expr.kind,
-                ExprKind::CommandSubstitution(_) | ExprKind::SlurpFile(_) | ExprKind::Arithmetic(_)
-            );
-        });
-    }
-    executes
 }
 
 /// DD#130: a scope's open failure aborts unless the operation's status is
@@ -489,7 +465,7 @@ fn lower_redirects(
         return body(ssa, state, block);
     };
     let redirects =
-        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block).0;
+        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block);
     let site = state.alloc_redirect_site();
     let fds = vec![redirect.resolved_fd()];
     ssa.block_mut(block).insts.push(SsaInst::RedirectPush {
@@ -538,28 +514,11 @@ pub(super) fn lower_permanent_redirects(
             ssa.block_mut(block).insts.push(SsaInst::command(
                 "exec",
                 vec![],
-                vec![],
                 state.suppressed == 0,
             ));
             block
         },
     )
-}
-
-/// Does this redirected body resolve to a call of a user function, which
-/// needs a redirect scope even when its targets require no execution?
-///
-/// Deliberately narrow: a bare `Command` whose name is a plain word already
-/// registered as a function. `function_bodies` is the same table
-/// `handle_function_call_or_command` consults, so the two agree by
-/// construction.
-fn body_calls_user_function(body: &Statement, state: &VersionState) -> bool {
-    let StmtKind::Command(c) = &body.kind else {
-        return false;
-    };
-    state
-        .function_bodies
-        .contains_key(crate::transform::expressions::literal_name_of(&c.name))
 }
 
 /// A redirect target that is a scalar *read* — `${x:-f}` (ParameterExpansion)
@@ -594,26 +553,23 @@ fn target_needs_spill(kind: &ExprKind) -> bool {
     }
 }
 
-pub(super) fn spill_scalar_redirect_targets(
+fn spill_scalar_redirect_targets(
     redirects: &[Redirect],
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
-) -> (Vec<Redirect>, Vec<bool>) {
+) -> Vec<Redirect> {
     let mut out = Vec::with_capacity(redirects.len());
-    let mut spilled = Vec::with_capacity(redirects.len());
     for redir in redirects {
         let needs_proof = crate::redirect_proof::record_target(&redir.target, ssa, state, *block);
         // Bare proof-carrying reads also need their actual reaching taint version.
-        let spill = needs_proof || target_needs_spill(&redir.target.kind);
-        spilled.push(spill);
-        if !spill {
+        if !needs_proof && !target_needs_spill(&redir.target.kind) {
             out.push(redir.clone());
             continue;
         }
         out.push(spill_redirect_target(redir, ssa, state, block, out.len()));
     }
-    (out, spilled)
+    out
 }
 
 fn spill_redirect_target(
@@ -638,99 +594,6 @@ fn spill_redirect_target(
         fd: redir.fd,
         op: redir.op,
         target: Expr::new(ExprKind::SimpleExpansion(name), Span::default()),
-    }
-}
-
-/// Simple command + redirects: attach the redirects directly to the last
-/// emitted inst (Command / Pipeline last-stage / ReadLine / ReadArray).
-/// The caller passes the final command block, not its argument-setup block;
-/// rejected function calls do not reach this attachment path.
-///
-/// **Total over `SsaInst` on purpose — do not add a wildcard.** The arms that
-/// ICE below used to be a single `_ => {}`, and it was silently discarding
-/// redirects: `return 0 >f`, `unset m[k] >f` and `if match … >f` all compiled
-/// clean and never opened the file. So did the no-instruction case above,
-/// which used to be a bare `return`.
-///
-/// Nothing can legally arrive here in those shapes any more. SB4046 is now a
-/// closed allow-list applied in `parse_command`, so a redirect only survives
-/// parsing on `echo`, `write`, `exec`, `:`, `read`/`readline`, an external
-/// command or a user function — which is exactly the set that lowers to the
-/// four handled arms — or on a pipeline. A panic from here is therefore a
-/// report that the parse gate and this lowering have drifted apart, and the
-/// repair is to reconcile them, not to restore a wildcard that would resume
-/// dropping output on the floor.
-///
-/// The allow-list is [`crate::resolve::head_may_take_redirect`], **not**
-/// `BuiltinCmd::may_take_redirect`, which this doc and both panics below used
-/// to name. That method maps all twelve `resolve::INTRINSICS` to
-/// `BuiltinCmd::Other` and so answers "allow" for every one of them; it is the
-/// enum-total list, not the authority for a *name*.
-///
-/// The `SsaInst::Pipeline` arm is unreachable by construction and is kept only
-/// for totality. `a | b > f` parses as `Pipeline[Command, Redirected(Command)]`
-/// — the redirect binds to the final *stage*, which is bash's semantics — so
-/// it arrives via `stage_redirect_flags`, never here. Reaching this arm needs
-/// a `Redirected(Pipeline)`, and every spelling that would wrap a pipeline as
-/// a unit is rejected at parse: `{ a | b } > f` is SB4021, a backgrounded one
-/// SB4022. Measured 2026-10-11 by replacing the arm with a panic and running
-/// the suite, which stayed green; spec `rdr.47`-`rdr.49` cover the real path.
-fn attach_redirects_to_last_inst(ssa: &mut SsaProgram, blk_id: BlockId, redirects: &[Redirect]) {
-    let blk = ssa.block_mut(blk_id);
-    let Some(inst) = blk.insts.iter_mut().rfind(|inst| {
-        !matches!(
-            inst,
-            SsaInst::SourceOrigin(..) | SsaInst::CollectionPublish { .. }
-        )
-    }) else {
-        panic!(
-            "ICE: a statement carrying {} redirect(s) lowered to no instruction at all — \
-             SB4046 (resolve::head_may_take_redirect) should have rejected it at parse",
-            redirects.len()
-        );
-    };
-    match inst {
-        SsaInst::Command { redirects: r, .. }
-        | SsaInst::ReadLine { redirects: r, .. }
-        | SsaInst::ReadArray { redirects: r, .. } => {
-            *r = redirects.to_vec();
-        }
-        SsaInst::Pipeline { stages, .. } => {
-            if let Some(last) = stages.last_mut() {
-                last.2 = redirects.to_vec();
-            }
-        }
-        SsaInst::Assign { .. }
-        | SsaInst::AttemptStart { .. }
-        | SsaInst::AttemptEnd { .. }
-        | SsaInst::RecoverGlobal { .. }
-        | SsaInst::LifetimeStart { .. }
-        | SsaInst::CollectionPublish { .. }
-        | SsaInst::Test(..)
-        | SsaInst::SubscriptAssign { .. }
-        | SsaInst::ArrayAppend { .. }
-        | SsaInst::MapFromArray { .. }
-        | SsaInst::SplitValue { .. }
-        | SsaInst::MatchInto { .. }
-        | SsaInst::ArgvFill { .. }
-        | SsaInst::KeysFill { .. }
-        | SsaInst::SliceFill { .. }
-        | SsaInst::GlobFill { .. }
-        | SsaInst::CaptureStart { .. }
-        | SsaInst::CaptureEnd { .. }
-        | SsaInst::RedirectPush { .. }
-        | SsaInst::RedirectPop { .. }
-        | SsaInst::SourceOrigin(..)
-        | SsaInst::PipelineFinish { .. }
-        | SsaInst::Attest { .. }
-        | SsaInst::AttestAll { .. }
-        | SsaInst::AttestRetag { .. } => {
-            panic!(
-                "ICE: {} redirect(s) reached an instruction that cannot carry them — \
-                 SB4046 (resolve::head_may_take_redirect) should have rejected it at parse: {inst:?}",
-                redirects.len()
-            );
-        }
     }
 }
 
@@ -1332,23 +1195,14 @@ fn map_from_array_parts(
 
 /// The should-never-run assertions in this file guard shapes an earlier pass
 /// makes unreachable: the parser only builds `StmtKind::Negated` for a
-/// non-leading pipeline stage. DG's rule for the coverage campaign: an
-/// unreachable assertion earns a unit test proving it catches what it claims.
-/// A test that stops panicking means the earlier pass has a hole.
+/// non-leading pipeline stage, and admits a redirect only on a head that
+/// opens it. DG's rule for the coverage campaign: an unreachable assertion
+/// earns a unit test proving it catches what it claims. A test that stops
+/// panicking means the earlier pass has a hole.
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
     use std::collections::HashMap;
-
-    #[test]
-    fn redirect_scope_classification_declines_non_commands() {
-        let (_, mut state, _) = fixtures();
-        state.function_bodies.insert("f".into(), Body::default());
-        let command =
-            Statement::command(Expr::literal("f", Span::default()), vec![], Span::default());
-        let wrapped = stmt(StmtKind::Negated(Box::new(command)));
-        assert!(!body_calls_user_function(&wrapped, &state));
-    }
 
     #[test]
     #[should_panic(expected = "an int collection initializer must lower to a table literal")]
@@ -1440,142 +1294,27 @@ mod invariant_tests {
         let (mut ssa, mut state, block) = fixtures();
         lower_suppressed_stmt(&binding, &mut ssa, &mut state, block);
     }
-}
 
-/// The three cold sites in [`attach_redirects_to_last_inst`]. Two are ICEs
-/// and one is a live totality arm, and all three are unreachable from any
-/// *program* — so under DG's coverage rule they are the unit-test half of
-/// the campaign rather than exempt. Each ICE test asserts the message names
-/// the rule that guarantees it; a test that stops panicking is the finding.
-#[cfg(test)]
-mod redirect_attach_tests {
-    use super::*;
-    use crate::ir::{Redirect, RedirectOp};
-
-    fn one_redirect() -> Vec<Redirect> {
-        vec![Redirect {
-            fd: None,
-            op: RedirectOp::Write,
-            target: Expr::new(ExprKind::Literal("/tmp/x".into()), Span::new(1, 1)),
-        }]
-    }
-
-    fn stage(name: &str) -> (String, Vec<SsaValue>, Vec<Redirect>) {
-        (name.to_string(), vec![], vec![])
-    }
-
-    /// Per-stage redirect counts, or an empty vec if the instruction is not
-    /// a `Pipeline` -- which fails the caller's `assert_eq!` with the counts
-    /// it expected, rather than needing an unreachable panic arm of its own.
-    fn stage_redirect_counts(ssa: &mut SsaProgram, blk: BlockId) -> Vec<usize> {
-        match &ssa.block_mut(blk).insts[0] {
-            SsaInst::Pipeline { stages, .. } => stages.iter().map(|s| s.2.len()).collect(),
-            _ => vec![],
-        }
-    }
-
-    fn catch(f: impl FnOnce()) -> String {
-        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-            .expect_err("this shape must ICE");
-        // Both ICEs here panic with format arguments, so the payload is
-        // always a `String` -- never the `&'static str` a literal would give.
-        err.downcast_ref::<String>()
-            .cloned()
-            .expect("ICE payload is a formatted String")
-    }
-
-    /// A redirect-carrying statement that lowered to nothing at all. SB4046
-    /// rejects the heads that lower to no instruction, so the block is never
-    /// empty here.
+    /// DD#86 rule 10: a redirected statement's head opens its redirects once
+    /// its arguments are prepared. A body that never takes the parked scope
+    /// would run without them; SB4021 and SB4046 keep every such body out.
     #[test]
-    fn redirects_on_an_empty_block_are_a_loud_ice() {
-        let msg = catch(|| {
-            let mut ssa = SsaProgram::new();
-            let blk = ssa.new_block("entry");
-            attach_redirects_to_last_inst(&mut ssa, blk, &one_redirect());
-        });
-        assert!(
-            msg.contains("SB4046") && msg.contains("head_may_take_redirect"),
-            "the ICE must name the rule that guarantees it, got: {msg}"
-        );
-    }
-
-    /// An instruction that cannot carry redirects at all — SB4046 again.
-    /// `Assign` stands for the eighteen arms that share this panic.
-    #[test]
-    fn redirects_on_a_non_redirectable_inst_are_a_loud_ice() {
-        let msg = catch(|| {
-            let mut ssa = SsaProgram::new();
-            let blk = ssa.new_block("entry");
-            ssa.block_mut(blk).insts.push(SsaInst::Assign {
-                target: crate::ssa::VarRef::new("x", 0),
-                value: SsaValue::Literal("1".into()),
-            });
-            attach_redirects_to_last_inst(&mut ssa, blk, &one_redirect());
-        });
-        assert!(
-            msg.contains("SB4046") && msg.contains("head_may_take_redirect"),
-            "the ICE must name the rule that guarantees it, got: {msg}"
-        );
-    }
-
-    /// The `Pipeline` arm. Not an ICE — it does real work, and no program
-    /// reaches it because the parser binds `a | b > f` to the final *stage*
-    /// (`Pipeline[Command, Redirected(Command)]`) and rejects every spelling
-    /// that would wrap a pipeline as a unit: `{ a | b } > f` is SB4021, a
-    /// backgrounded one SB4022.
-    ///
-    /// It is kept rather than made an ICE because it is the correct answer
-    /// if that binding ever changes. The test pins *which* stage receives
-    /// the redirects, which is the only thing the arm decides and the one
-    /// thing a reader could plausibly get backwards.
-    #[test]
-    fn a_pipeline_passes_redirects_to_its_final_stage_only() {
-        let mut ssa = SsaProgram::new();
-        let blk = ssa.new_block("entry");
-        ssa.block_mut(blk).insts.push(SsaInst::Pipeline {
-            stages: vec![stage("/bin/echo"), stage("/bin/cat")],
-            capture: PipelineCapture::None,
-            checked: true,
-            suppressed: vec![],
-            negated: vec![],
-        });
-        attach_redirects_to_last_inst(&mut ssa, blk, &one_redirect());
-
-        assert_eq!(
-            stage_redirect_counts(&mut ssa, blk),
-            vec![0, 1],
-            "a whole-pipeline redirect lands on the final stage and no other"
-        );
-    }
-
-    /// The `if let`'s implicit else: a `Pipeline` with no stages at all.
-    /// `push_pipeline_stage` always pushes at least one, so this is a second
-    /// layer of unreachability inside an already-unreachable arm.
-    ///
-    /// The arm drops the redirects silently rather than panicking. That is
-    /// the right call precisely *because* this is already dead code -- an
-    /// ICE here would claim something about pipeline construction that this
-    /// function cannot see. The test pins the silence so it stays a choice
-    /// rather than an oversight.
-    #[test]
-    fn an_empty_pipeline_swallows_redirects_without_panicking() {
-        let mut ssa = SsaProgram::new();
-        let blk = ssa.new_block("entry");
-        ssa.block_mut(blk).insts.push(SsaInst::Pipeline {
-            stages: vec![],
-            capture: PipelineCapture::None,
-            checked: true,
-            suppressed: vec![],
-            negated: vec![],
-        });
-        attach_redirects_to_last_inst(&mut ssa, blk, &one_redirect());
-        assert!(
-            matches!(
-                &ssa.block_mut(blk).insts[0],
-                SsaInst::Pipeline { stages, .. } if stages.is_empty()
-            ),
-            "the instruction must be left as an empty Pipeline"
-        );
+    #[should_panic(
+        expected = "SB4021 and SB4046 admit a redirect only on a head that takes the parked scope"
+    )]
+    fn a_redirect_no_head_opens_is_a_loud_ice() {
+        let redirected = Redirected {
+            body: Box::new(stmt(StmtKind::Group(Group {
+                body: Body::default(),
+                origin: GroupOrigin::Braced,
+            }))),
+            redirects: vec![Redirect {
+                fd: None,
+                op: RedirectOp::Write,
+                target: Expr::new(ExprKind::Literal("/tmp/x".into()), Span::new(1, 1)),
+            }],
+        };
+        let (mut ssa, mut state, block) = fixtures();
+        lower_redirected_stmt(&redirected, &mut ssa, &mut state, block);
     }
 }

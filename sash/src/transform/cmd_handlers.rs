@@ -84,12 +84,7 @@ fn emit_newread(
     let fd = state.pipe_reader.unwrap_or(0);
     let inst = match source {
         Some(source) => SsaInst::SplitValue { source, target },
-        None => SsaInst::ReadArray {
-            target,
-            fd,
-            redirects: vec![],
-            checked: state.suppressed == 0,
-        },
+        None => SsaInst::ReadArray { target, fd },
     };
     ssa.block_mut(block).insts.push(inst);
     super::statements::publish_collection(destination, &array, ssa, state, block);
@@ -101,12 +96,9 @@ fn emit_newread(
 fn emit_readline_inst(name: &str, ssa: &mut SsaProgram, state: &mut VersionState, block: BlockId) {
     let target = state.define(name);
     let fd = state.pipe_reader.unwrap_or(0);
-    ssa.block_mut(block).insts.push(SsaInst::ReadLine {
-        target,
-        fd,
-        redirects: vec![],
-        checked: state.suppressed == 0,
-    });
+    ssa.block_mut(block)
+        .insts
+        .push(SsaInst::ReadLine { target, fd });
 }
 
 /// Handle `signal` command — emit signal configuration instructions.
@@ -663,7 +655,6 @@ pub(super) fn emit_prepared_command(
         ssa.block_mut(block).insts.push(SsaInst::command(
             name.to_string(),
             args,
-            vec![],
             state.suppressed == 0,
         ));
         return block;
@@ -680,12 +671,9 @@ pub(super) fn emit_prepared_command(
         state,
         block,
         |ssa, _state, block| {
-            ssa.block_mut(block).insts.push(SsaInst::command(
-                name.to_string(),
-                args,
-                vec![],
-                checked,
-            ));
+            ssa.block_mut(block)
+                .insts
+                .push(SsaInst::command(name.to_string(), args, checked));
             block
         },
     )

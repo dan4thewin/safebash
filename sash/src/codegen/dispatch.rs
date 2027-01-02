@@ -12,7 +12,6 @@ use cranelift_module::Module;
 use cranelift_object::ObjectModule;
 
 use super::commands::lower_echo;
-use super::redirects::emit_discard_saved;
 use super::tests::lower_test_expr;
 use super::types::{emit_int_to_str, find_array_slot, ExternFuncs, InstCtx, VarSlot};
 use super::values::lower_value;
@@ -83,11 +82,9 @@ impl SsaInst {
                 name,
                 kind,
                 args,
-                redirects,
                 checked,
             } => {
-                return self
-                    .emit_command_kind(name, kind, args, redirects, checked, builder, module, ctx);
+                return self.emit_command_kind(name, kind, args, checked, builder, module, ctx);
             }
             SsaInst::SubscriptAssign {
                 array,
@@ -108,22 +105,8 @@ impl SsaInst {
             SsaInst::ArrayAppend { array, value } => {
                 return self.emit_array_append(array, value, builder, module, ctx);
             }
-            SsaInst::ReadArray {
-                target,
-                fd,
-                redirects,
-                checked,
-            } => {
-                let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, *checked);
-                return self.emit_read_array(
-                    &target.name,
-                    fd,
-                    redirects,
-                    handled,
-                    builder,
-                    module,
-                    ctx,
-                );
+            SsaInst::ReadArray { target, fd } => {
+                emit_read_array(&target.name, *fd, builder, module, ctx)
             }
             SsaInst::SplitValue { source, target } => {
                 return self.emit_split_value(source, &target.name, builder, module, ctx);
@@ -271,15 +254,7 @@ impl SsaInst {
                 let status = builder.ins().select(passed, zero, one);
                 builder.def_var(exit_status_var, status);
             }
-            SsaInst::ReadLine {
-                target,
-                fd,
-                redirects,
-                checked,
-            } => {
-                let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, *checked);
-                return self.emit_readline(target, fd, redirects, handled, builder, module, ctx);
-            }
+            SsaInst::ReadLine { target, fd } => emit_readline(target, *fd, builder, module, ctx),
             SsaInst::Pipeline {
                 stages,
                 capture,
@@ -343,16 +318,13 @@ impl SsaInst {
         name: &str,
         kind: &BuiltinCmd,
         args: &[SsaValue],
-        redirects: &[crate::ir::Redirect],
         checked: &bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
         match kind {
-            BuiltinCmd::Echo => {
-                return self.emit_echo(args, redirects, *checked, builder, module, ctx)
-            }
+            BuiltinCmd::Echo => emit_echo(args, *checked, builder, module, ctx),
             BuiltinCmd::NegateTestResult => self.emit_negate_test_result(builder, ctx),
             BuiltinCmd::InvertBranch => self.emit_invert_branch(builder, ctx),
             BuiltinCmd::SetTestFromStatus => self.emit_set_test_from_status(builder, ctx),
@@ -379,7 +351,7 @@ impl SsaInst {
             BuiltinCmd::TableDelete | BuiltinCmd::TableDeleteIdx => {
                 return self.emit_table_delete(args, *kind, builder, module, ctx)
             }
-            BuiltinCmd::Noop => self.emit_noop(args, redirects, *checked, builder, module, ctx),
+            BuiltinCmd::Noop => self.emit_noop(args, builder, module, ctx),
             // Trial DD#138: status and the test result are left untouched.
             BuiltinCmd::Nb => super::commands::lower_trace_note(
                 args,
@@ -395,9 +367,7 @@ impl SsaInst {
             BuiltinCmd::Exit | BuiltinCmd::Fail => {
                 return self.emit_exit(*kind, args, builder, module, ctx)
             }
-            BuiltinCmd::Exec => {
-                return self.emit_exec(args, redirects, *checked, builder, module, ctx)
-            }
+            BuiltinCmd::Exec => return self.emit_exec(args, builder, module, ctx),
             BuiltinCmd::Cd => {
                 return super::inst_handlers::handle_cd(args, *checked, builder, module, ctx)
             }
@@ -407,7 +377,7 @@ impl SsaInst {
             BuiltinCmd::Wait => return self.emit_wait(args, builder, module, ctx),
             BuiltinCmd::Other => {
                 return super::inst_handlers::handle_general_command(
-                    name, args, redirects, checked, builder, module, ctx,
+                    name, args, checked, builder, module, ctx,
                 );
             }
             BuiltinCmd::Write
@@ -511,46 +481,31 @@ impl SsaInst {
     /// DD-less exception to SB4046 (DG, 2026-10-11): `:` produces no output,
     /// yet `: >f` is the universal truncate-a-file idiom, so it honours its
     /// redirects instead of being rejected with the other no-output
-    /// builtins. It used to *silently drop* them — this function took no
-    /// `redirects` parameter at all, so `: >f` compiled clean and never
-    /// opened the file. The guarded-body wrapper is the same one `echo` uses,
-    /// which also gives `:` the DD#55 open-failure behaviour for free.
+    /// builtins. They are the scope around it, opened after its arguments
+    /// are retained (DD#86 rule 10), as for every redirected command.
     ///
-    /// Its arguments were dropped the same way, so `: ${s:?empty}` never
-    /// aborted. They are now evaluated for their effects inside the body,
-    /// after the redirect opens, as `echo` evaluates its own.
+    /// Its arguments were once dropped, so `: ${s:?empty}` never aborted.
+    /// Their retained values are evaluated here for their effects.
     fn emit_noop(
         &self,
         args: &[SsaValue],
-        redirects: &[crate::ir::Redirect],
-        checked: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) {
-        let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
-        super::inst_handlers::emit_redirect_guarded_body(
-            redirects,
-            handled,
+        super::commands::evaluate_args_for_effects(
+            args,
             builder,
             module,
-            ctx,
-            |b, m, c| {
-                super::commands::evaluate_args_for_effects(
-                    args,
-                    b,
-                    m,
-                    c.vars,
-                    c.literals,
-                    c.externs,
-                    c.exit_status_var,
-                );
-                let one = b.ins().iconst(I64, 1);
-                b.def_var(c.test_result_var, one);
-                let zero = b.ins().iconst(I64, 0);
-                b.def_var(c.exit_status_var, zero);
-            },
+            ctx.vars,
+            ctx.literals,
+            ctx.externs,
+            ctx.exit_status_var,
         );
+        let one = builder.ins().iconst(I64, 1);
+        builder.def_var(ctx.test_result_var, one);
+        let zero = builder.ins().iconst(I64, 0);
+        builder.def_var(ctx.exit_status_var, zero);
     }
 
     /// DD#63: `match SUBJECT PATTERN` boolean command. Calls the real
@@ -596,38 +551,28 @@ impl SsaInst {
         builder.def_var(ctx.exit_status_var, es);
     }
 
+    /// `exec` alone only reports success. Its redirects are the permanent
+    /// scope around it, whose [`crate::ssa::RedirectClose::KeepAndBindOnSuccess`] pop
+    /// keeps the complete list and rebinds the diagnostic channel (DD#120).
+    /// `exec CMD …` replaces the process beneath any scope it is in; the
+    /// scope's saved descriptors are close-on-exec, so none leaks into it.
     fn emit_exec(
         &self,
         args: &[SsaValue],
-        redirects: &[crate::ir::Redirect],
-        checked: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
-        super::inst_handlers::emit_redirect_guarded(
-            redirects,
-            crate::ssa::redirect_failure_handled(ctx.in_condition, checked),
-            builder,
-            module,
-            ctx,
-            |builder, module, ctx, saved| {
-                emit_discard_saved(saved, builder, module, ctx.externs);
-                if args.is_empty() {
-                    emit_exec_redirects_only(redirects, builder, module, ctx);
-                    false
-                } else {
-                    super::inst_handlers::emit_signal_exit_check(
-                        builder,
-                        module,
-                        ctx.signal_deferred,
-                        ctx,
-                    );
-                    emit_exec_static_argv(args, builder, module, ctx);
-                    true
-                }
-            },
-        )
+        if args.is_empty() {
+            let zero = builder.ins().iconst(I64, 0);
+            builder.def_var(ctx.exit_status_var, zero);
+            let one = builder.ins().iconst(I64, 1);
+            builder.def_var(ctx.test_result_var, one);
+            return false;
+        }
+        super::inst_handlers::emit_signal_exit_check(builder, module, ctx.signal_deferred, ctx);
+        emit_exec_static_argv(args, builder, module, ctx);
+        true
     }
 
     /// TRUST: attest is the ONLY mechanism to move tainted → clean.
@@ -977,56 +922,6 @@ impl SsaInst {
         false
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
-    fn emit_readline(
-        &self,
-        target: &VarRef,
-        fd: &i64,
-        redirects: &[crate::ir::Redirect],
-        handled: bool,
-        builder: &mut FunctionBuilder,
-        module: &mut ObjectModule,
-        ctx: &mut InstCtx,
-    ) -> bool {
-        // Set up redirects (e.g. herestring <<< "text"). DD#55: an unhandled
-        // failed open aborts rather than binding an empty line.
-        let (target, fd) = (target.clone(), *fd);
-        super::inst_handlers::emit_redirect_guarded_body(
-            redirects,
-            handled,
-            builder,
-            module,
-            ctx,
-            |builder, module, ctx| emit_readline_body(&target, fd, builder, module, ctx),
-        );
-        false
-    }
-
-    fn emit_echo(
-        &self,
-        args: &[SsaValue],
-        redirects: &[crate::ir::Redirect],
-        checked: bool,
-        builder: &mut FunctionBuilder,
-        module: &mut ObjectModule,
-        ctx: &mut InstCtx,
-    ) -> bool {
-        let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
-        // DD#55/DD#130: a redirect open(2) failure skips the echo body (no
-        // misroute) and aborts unless handled; on success the echo runs and
-        // its own write verdict applies.
-        super::inst_handlers::emit_redirect_guarded_body(
-            redirects,
-            handled,
-            builder,
-            module,
-            ctx,
-            |b, m, c| emit_echo_body(args, checked, b, m, c),
-        );
-        false
-    }
-
     fn emit_arith_test(
         &self,
         kind: BuiltinCmd,
@@ -1273,32 +1168,6 @@ impl SsaInst {
         false
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
-    fn emit_read_array(
-        &self,
-        array: &str,
-        fd: &i64,
-        redirects: &[crate::ir::Redirect],
-        handled: bool,
-        builder: &mut FunctionBuilder,
-        module: &mut ObjectModule,
-        ctx: &mut InstCtx,
-    ) -> bool {
-        // DD#55: an unhandled failed `read a < nosuch` open must abort rather
-        // than yield an empty array, exactly as `readline v < nosuch` does.
-        let (array, fd) = (array.to_string(), *fd);
-        super::inst_handlers::emit_redirect_guarded_body(
-            redirects,
-            handled,
-            builder,
-            module,
-            ctx,
-            |builder, module, ctx| emit_read_array_body(&array, fd, builder, module, ctx),
-        );
-        false
-    }
-
     fn emit_capture_end(
         &self,
         site: u32,
@@ -1338,26 +1207,6 @@ impl SsaInst {
 
 /// Finish successful standalone fd manipulation: the guard already applied
 /// the redirects. Rebind diagnostics only when exec actually changed the fds.
-fn emit_exec_redirects_only(
-    redirects: &[crate::ir::Redirect],
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    ctx: &mut InstCtx,
-) {
-    if !redirects.is_empty() {
-        // DD#120: this is the ONE redirect form that rebinds the invoker's own
-        // stderr, so the diagnostic channel follows it. A per-command redirect
-        // (`cmd 2>…`) deliberately does not — it is a channel for the command's
-        // output, not for the program's diagnostics about it.
-        let rebind = module.declare_func_in_func(ctx.externs.scope_bind, builder.func);
-        builder.ins().call(rebind, &[]);
-    }
-    let zero = builder.ins().iconst(I64, 0);
-    builder.def_var(ctx.exit_status_var, zero);
-    let one = builder.ins().iconst(I64, 1);
-    builder.def_var(ctx.test_result_var, one);
-}
-
 /// `exec CMD ARGS…` — `args[0]` is the command, exactly the shape
 /// [`build_argv_values`] takes.
 ///
@@ -1462,11 +1311,10 @@ fn emit_table_lookup(
     (ptr, len)
 }
 
-/// DD#55: the echo command body (write + verdict + diagnostic) run inside
-/// the redirect-open guard's success path. Lowers the args, sets `$?`/
-/// test_result from the write status, and applies the (A)-channel abort
-/// with the `<argv0>: echo: write error: <reason>` diagnostic.
-fn emit_echo_body(
+/// DD#55: `echo` — writes the args, sets `$?`/test_result from the write
+/// status, and applies the (A)-channel abort with the `<argv0>: echo: write
+/// error: <reason>` diagnostic. Any redirect is the scope around it.
+fn emit_echo(
     args: &[SsaValue],
     checked: bool,
     builder: &mut FunctionBuilder,
@@ -1501,10 +1349,10 @@ fn emit_echo_body(
     super::inst_handlers::emit_status_abort_check(builder, module, ctx, checked, msg);
 }
 
-/// The `read ARR` body proper: slurp the fd and split into the array. Split
-/// out of `emit_read_array` so it can be handed to the DD#55 redirect guard
-/// as a closure.
-fn emit_read_array_body(
+/// DD#99 `read ARR`: slurp the fd and split into the array. A failed
+/// `read a < nosuch` open skips this in its scope, so a missing file never
+/// reads as an empty array.
+fn emit_read_array(
     array: &str,
     fd: i64,
     builder: &mut FunctionBuilder,
@@ -1538,9 +1386,9 @@ fn emit_read_array_body(
     );
 }
 
-/// The `readline VAR` body proper. Split out of `emit_readline` so it can be
-/// handed to the DD#55 redirect guard as a closure.
-fn emit_readline_body(
+/// `readline VAR`. A failed `readline v < nosuch` open skips this in its
+/// scope rather than binding an empty line.
+fn emit_readline(
     target: &VarRef,
     fd: i64,
     builder: &mut FunctionBuilder,
@@ -1598,7 +1446,7 @@ mod invariant_tests {
         ];
         for (names, expected) in groups {
             for name in *names {
-                let message = native_ice(vec![SsaInst::command(*name, vec![], vec![], false)]);
+                let message = native_ice(vec![SsaInst::command(*name, vec![], false)]);
                 assert!(message.contains(expected), "{name}: {message}");
             }
         }
@@ -1632,7 +1480,7 @@ mod invariant_tests {
 
     #[test]
     fn an_unlowered_test_command_must_not_become_true() {
-        let message = native_ice(vec![SsaInst::command("[[", vec![], vec![], true)]);
+        let message = native_ice(vec![SsaInst::command("[[", vec![], true)]);
         assert!(message.contains("Test"), "{message}");
         assert!(
             message.contains("lowered to its own instruction"),
@@ -1659,16 +1507,15 @@ mod invariant_tests {
             (crate::ir::ExprKind::Array(vec![]), "Array"),
             (crate::ir::ExprKind::AssocArray(vec![]), "AssocArray"),
         ] {
-            let message = native_ice(vec![SsaInst::command(
-                "echo",
-                vec![],
-                vec![crate::ir::Redirect {
+            let message = native_ice(vec![SsaInst::RedirectPush {
+                site: 0,
+                redirects: vec![crate::ir::Redirect {
                     fd: None,
                     op: crate::ir::RedirectOp::Write,
                     target: crate::ir::Expr::new(kind, crate::ir::Span::default()),
                 }],
-                true,
-            )]);
+                checked: true,
+            }]);
             assert!(
                 message.contains(&format!("unexpected non-scalar target kind {expected}")),
                 "{message}"
@@ -1705,7 +1552,6 @@ mod invariant_tests {
             let message = native_ice(vec![SsaInst::command(
                 "match",
                 vec![SsaValue::Literal("x".into()); len],
-                vec![],
                 true,
             )]);
             assert!(
@@ -1774,7 +1620,6 @@ mod invariant_tests {
             let message = native_ice(vec![SsaInst::command(
                 "close",
                 vec![SsaValue::Literal("1".into()); count],
-                vec![],
                 false,
             )]);
             assert!(
@@ -1795,12 +1640,8 @@ mod invariant_tests {
             ),
         ] {
             for checked in [false, true] {
-                let message = native_ice(vec![SsaInst::command(
-                    "close",
-                    vec![arg.clone()],
-                    vec![],
-                    checked,
-                )]);
+                let message =
+                    native_ice(vec![SsaInst::command("close", vec![arg.clone()], checked)]);
                 assert!(message.contains(claim), "{message}");
             }
         }

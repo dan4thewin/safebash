@@ -71,7 +71,7 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.line("// Generated from checked sash JSON IR version 15.");
+        self.line("// Generated from checked sash JSON IR version 16.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
         let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
@@ -530,7 +530,7 @@ impl<'a> Emitter<'a> {
         crate::tree::locate(node, error)
     }
 
-    /// JSON15's one arithmetic write is a converting attest's root
+    /// JSON16's one arithmetic write is a converting attest's root
     /// `(( TARGET = EXPR ))`. A source `(( … ))` write, parenthesised or not,
     /// arrives as an ordinary assignment statement (DD#31 rule 4).
     fn admit_write(&self, arith: &Arith) -> Result<(), String> {

@@ -746,9 +746,14 @@ A later redirect failure does
 not undo completed argument effects; DD130 still governs recovery and
 ordered partial setup.
 
-**Implementation is pending** in `q-stage-capture-redirect-order`, now a
+~~**Implementation is pending** in `q-stage-capture-redirect-order`, now a
 bug task. The current compiler installs a stage's attached redirects before
-its argument captures, unlike standalone commands. This phase-order repair
+its argument captures, unlike standalone commands.~~ Implemented in journal
+758 (`q-stage-capture-redirect-order`), in both backends: every attached
+redirect, a statement's or a stage's, is a scope its command opens once the
+arguments are retained, each target evaluated at its turn, and a stage does
+all of it in its child. IR v16 retired the `stage_redirects` fact that
+reported the old stage timing. This phase-order repair
 is distinct from the within-argument repair in `q-capture-hoisting-order`;
 neither task may weaken the other's contract.
 

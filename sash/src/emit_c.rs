@@ -49,11 +49,6 @@ struct Emit {
     has_exiting_signals: bool,
     /// The block currently being emitted.
     cur_block: BlockId,
-    /// True while emitting the final command of a block that terminates in a
-    /// Branch/Loop (its status IS the condition). A redirect open(2) failure
-    /// there is caught by the if/while, so it must not abort. Mirrors native
-    /// `ctx.in_condition`.
-    in_condition: bool,
     recovery: Option<BlockId>,
     /// DD#14: the forked pipeline stages, for their entry blocks and labels.
     compound_stages: crate::ssa::CompoundStages,
@@ -70,7 +65,6 @@ impl Emit {
             signal_deferred: false,
             has_exiting_signals: false,
             cur_block: 0,
-            in_condition: false,
             recovery: None,
             compound_stages: crate::ssa::CompoundStages::default(),
             readers: std::collections::BTreeMap::new(),
@@ -714,7 +708,7 @@ fn collect_inst_var_types(inst: &SsaInst, ssa: &SsaProgram, types: &mut VarTypes
 
 /// Walk every pipeline stage's args, recording each referenced var's type.
 fn collect_pipeline_var_types(
-    stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
+    stages: &[(String, Vec<SsaValue>)],
     capture: &PipelineCapture,
     types: &mut VarTypes,
 ) {
@@ -723,7 +717,7 @@ fn collect_pipeline_var_types(
             .target()
             .map(|target| ((target.name.clone(), target.version), target.var_type)),
     );
-    for (_, args, _) in stages {
+    for (_, args) in stages {
         for a in args {
             collect_value_vars(a, types);
         }
@@ -878,17 +872,11 @@ fn emit_block(e: &mut Emit, id: BlockId, block: &BasicBlock, types: &VarTypes) {
     if is_catching_construct_exit(&block.label) {
         writeln!(e.out, "    __exit_status = 0;").unwrap();
     }
-    // DD#55: the instruction in condition position has its redirect open(2)
-    // failure caught, not aborted. Shared with codegen/entry.rs so the two
-    // backends cannot disagree about which instruction that is.
-    let cond_idx = crate::ssa::condition_inst_index(block);
     for (i, inst) in block.insts.iter().enumerate() {
-        e.in_condition = cond_idx == Some(i);
         e.recovery = block.checked_failure_at(i);
         e.signal_deferred = block.signal_deferred.contains(&i);
         emit_inst(e, inst, types);
     }
-    e.in_condition = false;
     e.recovery = None;
     emit_terminator(e, &block.terminator);
 }
@@ -916,19 +904,9 @@ fn emit_read_inst(e: &mut Emit, inst: &SsaInst, types: &VarTypes) -> bool {
     match inst {
         // Phase 5: SsaInst::ReadLine → sash_read_line.
         // Negative fds encode owned reader sites. __read_eof tracks EOF.
-        SsaInst::ReadLine {
-            target,
-            fd,
-            redirects,
-            checked,
-        } => emit_readline(e, target, *fd, redirects, *checked, types),
+        SsaInst::ReadLine { target, fd } => emit_readline(e, target, *fd),
         // DD#99 `read ARRAY` — split the fd's bytes on NUL into an array.
-        SsaInst::ReadArray {
-            target,
-            fd,
-            redirects,
-            checked,
-        } => emit_read_array(e, &target.name, *fd, redirects, *checked, types),
+        SsaInst::ReadArray { target, fd } => emit_read_array(e, &target.name, *fd, types),
         // DD#99 `read $SRC ARRAY` — the same split with the bytes coming
         // from a value rather than a fd.
         SsaInst::SplitValue { source, target } => emit_split_value(e, source, &target.name, types),
@@ -1262,10 +1240,11 @@ fn emit_attest_check(e: &mut Emit, if_form: bool, val: &str, source: &VarRef, t:
     }
 }
 
-/// A redirect *scope* around an inlined function body (`f > out.txt`).
-/// The push saves the affected fds into this site's `__rd_saved_N_i` slots
-/// and applies the redirects; the pop puts them back. Scopes nest, so the
-/// slots are per-site — see the native pair in `codegen/inst_handlers.rs`.
+/// A redirect *scope* around a redirected command, compound or function body
+/// (DD#86 rule 10). The push saves the affected fds into this site's
+/// `__rd_saved_N_i` slots and applies the redirects; the pop puts them back.
+/// Scopes nest, so the slots are per-site — see the native pair in
+/// `codegen/inst_handlers.rs`.
 fn emit_redirect_inst(e: &mut Emit, inst: &SsaInst, types: &VarTypes) -> bool {
     match inst {
         SsaInst::RedirectPush {
@@ -1319,9 +1298,8 @@ fn emit_inst(e: &mut Emit, inst: &SsaInst, types: &VarTypes) {
             name,
             kind,
             args,
-            redirects,
             checked,
-        } => emit_command(e, name, kind, args, redirects, *checked, types),
+        } => emit_command_body(e, name, kind, args, *checked, types),
         // Phase 4: SsaInst::Pipeline → fork chain with pipes.
         // Mirrors handle_pipeline (codegen/inst_handlers.rs:24).
         SsaInst::Pipeline {
@@ -2276,103 +2254,14 @@ fn emit_wait_value_c(e: &mut Emit, argv: &[SsaValue], types: &VarTypes) -> Strin
 /// Dispatch on `BuiltinCmd`. `Other` goes to `emit_exec` (external command),
 /// and every remaining variant is matched explicitly — there is **no**
 /// catch-all arm, so adding a `BuiltinCmd` variant without handling it here
-/// fails the Rust build.
+/// fails the Rust build. Any redirect is the scope around the command
+/// (DD#86 rule 10).
 ///
 /// This used to end in a `_ =>` arm emitting a `/* TODO */` C *comment*, which
 /// meant the C still compiled, the binary still ran, and the statement
 /// silently vanished. That fail-open default produced three silently-wrong
 /// builtins (`exec`, `close`, `unset m[k]` — journal 278) and was closed in
 /// `87ced59`. The sentence describing it outlived it by a commit.
-fn emit_command(
-    e: &mut Emit,
-    name: &str,
-    kind: &BuiltinCmd,
-    args: &[SsaValue],
-    redirects: &[crate::ir::Redirect],
-    checked: bool,
-    types: &VarTypes,
-) {
-    // Phase 4: redirects wrap the command. On an open(2) failure the body is
-    // skipped (no misroute) and the abort is context-governed (DD#55).
-    let (saved, failure) = if redirects.is_empty() {
-        (Vec::new(), None)
-    } else {
-        emit_redirects_guarded(e, redirects, types)
-    };
-
-    let Some(rf) = failure else {
-        emit_command_success(e, name, kind, args, checked, types, &saved);
-        return;
-    };
-    emit_redirect_guarded_body(e, name, kind, args, checked, types, &saved, &rf);
-}
-
-/// Commit exec's backups before its body (which may never return); ordinary
-/// commands restore afterwards. Bare exec must not rebind the invoker's scope.
-fn emit_command_success(
-    e: &mut Emit,
-    name: &str,
-    kind: &BuiltinCmd,
-    args: &[SsaValue],
-    checked: bool,
-    types: &VarTypes,
-    saved: &[SavedFdC],
-) {
-    let exec = matches!(kind, BuiltinCmd::Exec);
-    if exec {
-        emit_discard_saved(e, saved);
-    }
-    emit_command_body(e, name, kind, args, checked, types);
-    if !exec {
-        emit_restore(e, saved);
-        return;
-    }
-    if !saved.is_empty() && args.is_empty() {
-        writeln!(e.out, "    sash_scope_bind();").unwrap();
-    }
-}
-
-/// Emit a command whose redirect setup can fail (an open redirect). On
-/// failure: status 1, restore fds, and — unless the status is handled
-/// ([`crate::ssa::redirect_failure_handled`]: a condition, caught list,
-/// `return` or `-`) — write the `<argv0>: <path>: <reason>` diagnostic and
-/// abort. On success: run the body normally. Mirrors native
-/// `emit_redirect_guarded_body`.
-#[allow(clippy::too_many_arguments)]
-fn emit_redirect_guarded_body(
-    e: &mut Emit,
-    name: &str,
-    kind: &BuiltinCmd,
-    args: &[SsaValue],
-    checked: bool,
-    types: &VarTypes,
-    saved: &[SavedFdC],
-    rf: &RedirectFailC,
-) {
-    let (failed, path_ptr, path_len) = rf;
-    let handled = crate::ssa::redirect_failure_handled(e.in_condition, checked);
-    writeln!(e.out, "    if ({failed}) {{", failed = failed).unwrap();
-    writeln!(e.out, "        __exit_status = 1; __test_result = 0;").unwrap();
-    if !handled && e.recovery.is_none() {
-        writeln!(
-            e.out,
-            "        sash_emsg({p}, {l}, 0, 0);",
-            p = path_ptr,
-            l = path_len
-        )
-        .unwrap();
-    }
-    emit_restore(e, saved);
-    if !handled {
-        emit_open_failure_goto(e);
-    }
-    writeln!(e.out, "    }} else {{").unwrap();
-    emit_command_success(e, name, kind, args, checked, types, saved);
-    writeln!(e.out, "    }}").unwrap();
-}
-
-/// The `BuiltinCmd` body dispatch, split out of `emit_command` so the
-/// redirect-open guard can run it in either arm.
 fn emit_command_body(
     e: &mut Emit,
     name: &str,
@@ -4100,7 +3989,7 @@ fn emit_discard_saved(e: &mut Emit, saved: &[SavedFdC]) {
     }
 }
 
-/// `f > out.txt`: open a redirect *scope* around an inlined function body.
+/// Open the redirect *scope* `RedirectPush { site }` (DD#86 rule 10).
 /// Mirrors native `emit_redirect_push` (codegen/inst_handlers.rs).
 ///
 /// The saved fds are copied out of the emitter's own throwaway locals into
@@ -4110,8 +3999,9 @@ fn emit_discard_saved(e: &mut Emit, saved: &[SavedFdC]) {
 ///
 /// `__test_result` says whether the scope opened; the block's Branch reads
 /// it, so a failed `open(2)` skips the body instead of running it on the
-/// wrong fds. Outside condition position (`checked`) the failure restores,
-/// reports and aborts first, so that edge is never taken there.
+/// wrong fds. When `checked` (no consumer or `-` handles the status) the
+/// failure reports, restores and aborts first, so that edge is never taken
+/// there.
 fn emit_redirect_push(
     e: &mut Emit,
     site: u32,
@@ -4130,7 +4020,7 @@ fn emit_redirect_push(
         )
         .unwrap();
     }
-    // A lost function-call redirect scope must not silently succeed (DD#116, property 1).
+    // A lost redirect scope must not silently succeed (DD#116, property 1).
     let (failed, path_ptr, path_len) =
         failure.expect("ICE: RedirectPush requires at least one redirect");
     writeln!(e.out, "    if ({failed}) {{", failed = failed).unwrap();
@@ -4195,7 +4085,7 @@ fn emit_redirect_pop(e: &mut Emit, site: u32, fds: &[i64], close: RedirectClose)
 /// completes. Register them without waiting; PipelineFinish closes/reaps.
 fn emit_pipeline(
     e: &mut Emit,
-    stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
+    stages: &[(String, Vec<SsaValue>)],
     checked: bool,
     capture: &PipelineCapture,
     suppressed: &[bool],
@@ -4214,7 +4104,7 @@ fn emit_pipeline(
 
     emit_pipeline_create_pipes(e, &p, num_pipes, checked);
 
-    for (i, (name, args, redirects)) in stages.iter().enumerate() {
+    for (i, (name, args)) in stages.iter().enumerate() {
         emit_pipeline_stage(
             e,
             &p,
@@ -4224,7 +4114,6 @@ fn emit_pipeline(
             capture_read_fd,
             name,
             args,
-            redirects,
             checked,
             checked && !suppressed.get(i).copied().unwrap_or(false),
             argv[i].as_deref(),
@@ -4272,13 +4161,13 @@ fn init_pipeline_capture_c(e: &mut Emit, capture: &PipelineCapture) {
 
 fn prepare_capture_argv_c(
     e: &mut Emit,
-    stages: &[(String, Vec<SsaValue>, Vec<crate::ir::Redirect>)],
+    stages: &[(String, Vec<SsaValue>)],
     capture: &PipelineCapture,
     types: &VarTypes,
 ) -> Vec<Option<String>> {
     stages
         .iter()
-        .map(|(name, args, _)| {
+        .map(|(name, args)| {
             if capture.target().is_some() && name.starts_with('/') {
                 Some(emit_argv(e, name, args, types, "    "))
             } else {
@@ -4530,7 +4419,6 @@ fn emit_pipeline_stage(
     capture_read_fd: bool,
     name: &str,
     args: &[SsaValue],
-    redirects: &[crate::ir::Redirect],
     checked: bool,
     report_setup_failure: bool,
     prepared_argv: Option<&str>,
@@ -4550,14 +4438,6 @@ fn emit_pipeline_stage(
 
     let parent_recovery = e.recovery.take();
     emit_stage_child_pipes(e, p, i, n, num_pipes, capture_read_fd, report_setup_failure);
-
-    // Stage-level redirects (these go inside the child).
-    if !redirects.is_empty() {
-        let (saved, failure) = emit_redirects_guarded(e, redirects, types);
-        let (failed, path, len) = failure.expect("nonempty redirects have a setup failure result");
-        emit_pipeline_child_failure(e, &failed, report_setup_failure, &path, &len);
-        emit_discard_saved(e, &saved);
-    }
 
     // Run the command. If it's an inline builtin, emit the body
     // then exit. Otherwise sash_exec replaces the process image.
@@ -4960,61 +4840,10 @@ fn emit_table_key(e: &mut Emit, array: &str, index: &VarRef, types: &VarTypes) -
     (format!("{}_p", t), format!("{}_l", t))
 }
 
-/// The DD#55 open(2) guard around an arbitrary body — the closure-taking
-/// sibling of [`emit_redirect_guarded_body`], for the reads, whose body is
-/// not a `BuiltinCmd` dispatch. On an open failure the body is skipped (no
-/// misroute), status is 1, and — unless the read's status is handled
-/// ([`crate::ssa::redirect_failure_handled`]) — the
-/// `<argv0>: <path>: <reason>` diagnostic is written and the program
-/// aborts. Mirrors native `emit_redirect_guarded_body`.
-fn emit_guarded_body(
-    e: &mut Emit,
-    redirects: &[crate::ir::Redirect],
-    checked: bool,
-    types: &VarTypes,
-    body: impl FnOnce(&mut Emit, &VarTypes),
-) {
-    let (saved, failure) = emit_redirects_guarded(e, redirects, types);
-    let Some((failed, path_ptr, path_len)) = failure else {
-        body(e, types);
-        return;
-    };
-    let handled = crate::ssa::redirect_failure_handled(e.in_condition, checked);
-    writeln!(e.out, "    if ({failed}) {{").unwrap();
-    writeln!(e.out, "        __exit_status = 1; __test_result = 0;").unwrap();
-    if !handled && e.recovery.is_none() {
-        writeln!(e.out, "        sash_emsg({path_ptr}, {path_len}, 0, 0);").unwrap();
-    }
-    emit_restore(e, &saved);
-    if !handled {
-        emit_open_failure_goto(e);
-    }
-    writeln!(e.out, "    }} else {{").unwrap();
-    body(e, types);
-    emit_restore(e, &saved);
-    writeln!(e.out, "    }}").unwrap();
-}
-
 /// `readline VAR` — assign one newline-terminated record from `fd` to
-/// `target`. Mirrors the native `emit_readline`. Sets __exit_status = 1
-/// on EOF, 0 otherwise.
-fn emit_readline(
-    e: &mut Emit,
-    target: &VarRef,
-    fd: i64,
-    redirects: &[crate::ir::Redirect],
-    checked: bool,
-    types: &VarTypes,
-) {
-    // `readline VAR < file` / `readline VAR <<< word` — apply the redirect
-    // (e.g. herestring → fd 0) around the read, then restore. DD#55: an
-    // unhandled failed open aborts rather than reading an empty line.
-    emit_guarded_body(e, redirects, checked, types, |e, _types| {
-        emit_readline_body(e, target, fd)
-    });
-}
-
-fn emit_readline_body(e: &mut Emit, target: &VarRef, fd: i64) {
+/// `target`. Mirrors the native `emit_readline`. A `readline VAR < file` or
+/// `<<< word` is the scope around it, whose failed open skips the read.
+fn emit_readline(e: &mut Emit, target: &VarRef, fd: i64) {
     let t = e.fresh();
     let fdx = c_read_fd(fd);
     writeln!(
@@ -5033,7 +4862,7 @@ fn emit_readline_body(e: &mut Emit, target: &VarRef, fd: i64) {
     // __exit_status here left the condition reading whatever the previous
     // statement had set, and the loop never noticed EOF at all — a body that
     // survived an empty read spun forever. Mirrors native
-    // (codegen/dispatch.rs:emit_readline_body).
+    // (codegen/dispatch.rs:emit_readline).
     writeln!(
         e.out,
         "    __test_result = ({t}.ptr != (const char*)0) ? 1 : 0;",
@@ -5053,23 +4882,9 @@ fn c_read_fd(fd: i64) -> String {
 
 /// DD#99 `read ARRAY` — slurp `fd` and split it on NUL into `array`.
 /// Mirrors the native `emit_read_array`: sash_read_all +
-/// sash_split_into_array.
-fn emit_read_array(
-    e: &mut Emit,
-    array: &str,
-    fd: i64,
-    redirects: &[crate::ir::Redirect],
-    checked: bool,
-    types: &VarTypes,
-) {
-    // DD#55: an unhandled `read ARR < nosuch` aborts rather than yielding an
-    // empty array.
-    emit_guarded_body(e, redirects, checked, types, |e, types| {
-        emit_read_array_body(e, array, fd, types)
-    });
-}
-
-fn emit_read_array_body(e: &mut Emit, array: &str, fd: i64, types: &VarTypes) {
+/// sash_split_into_array. A failed `read ARR < nosuch` open skips this in
+/// its scope, so a missing file never reads as an empty array.
+fn emit_read_array(e: &mut Emit, array: &str, fd: i64, types: &VarTypes) {
     let table_expr = lookup_table_var(array, types);
     let fdx = c_read_fd(fd);
     let t = e.fresh();

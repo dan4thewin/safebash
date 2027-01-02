@@ -1,4 +1,4 @@
-# JSON IR, version 15
+# JSON IR, version 16
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Native binaries do not embed it
@@ -26,7 +26,10 @@ is the new builtin classification `nb`. Version 14 renames the
 verdict alongside `mkdtemp`, because DD#130 rule 7 now gives both an
 operational status (journal 744). Version 15 adds the builtin classification
 `invert_branch`: an `until` condition flips only the branch it selects, so
-its body reads the failed condition's own status (DD#55). A consumer must
+its body reads the failed condition's own status (DD#55). Version 16 retires
+`stage_redirects`: every redirect, standalone or on a stage, now applies in
+source order after the arguments (DD#86 rule 10), so native has no per-stage
+timing left to report. A consumer must
 recognize the version explicitly; nothing upgrades an older document,
 including one recovered from a binary built before 2026-12-23 (DD#109).
 
@@ -61,7 +64,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `15` |
+| `ir_version` | Integer `16` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -438,9 +441,9 @@ descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program, with one legacy-namespace exception: `exec_targets` is now owned by
-shared source resolution. JSON15 retains its existing field location.
+shared source resolution. JSON16 retains its existing field location.
 This object has `origins`, `private_initializations`, `scratch_constructions`,
-`capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
+`capture_results`, `exec_targets`, `handler_inputs`,
 `observations` and `exiting_signals`.
 
 An origin has `id`, nullable `source`, `diagnostic`, nullable `parent`,
@@ -464,7 +467,7 @@ the carrier and body IDs are different. Scratch construction rows are
 
 The C++ consumer obtains private declarations directly from checked lexical
 owners and binding types, not from these native initialization visits.
-JSON15 still requires `private_initializations`, but an empty array leaves
+JSON16 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
 the native declaration dependency; other required admission joins remain.
@@ -476,7 +479,7 @@ observations. C++ emission instead uses the capture-keyed `acquisitions`
 classification and the parent expression's checked `scalar_words`
 type: `value` consumes that type, while `output` requires a string and captures
 stdout. `file_read` and `unresolved` are not command-capture classifications.
-JSON15 still requires `capture_results`, but empty evidence leaves generated
+JSON16 still requires `capture_results`, but empty evidence leaves generated
 C++ unchanged. Supplied rows must name unique command-substitution expressions,
 with matching source origins and the same channel/type as those frontend facts.
 
@@ -484,7 +487,7 @@ Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence comes from `program`, and C++ global storage comes from
-checked bindings/types. JSON15 still requires `handler_inputs`, but its array
+checked bindings/types. JSON16 still requires `handler_inputs`, but its array
 may be empty even when source handlers are present. Supplied entries must
 name existing handlers; duplicate handlers/bindings, non-global inputs and
 invalid native variable references still refuse. Required ERR-import metadata
@@ -520,41 +523,10 @@ the command directly (DD55 rule 8, journal 757), so that child's `command`
 observation names the `exec` builtin, though no source `exec` exists. The
 job's source structure and `operations` are unchanged.
 
-`stage_redirects` has node rows of `{source, timing, parent_targets}`:
-
-```json
-{
-  "node": 18,
-  "value": {
-    "source": {
-      "node": 18,
-      "origin": {"kind": "enclosing", "line": 3, "column": 5}
-    },
-    "timing": "before_arguments",
-    "parent_targets": [false]
-  }
-}
-```
-
-The node identifies the source `redirected` stage. `timing` is
-`before_arguments` or `after_arguments`, relative to child argument
-evaluation after pipeline plumbing. Each boolean corresponds to one redirect
-in source order: true means native lowering snapshots that target in the
-parent. An `after_arguments` row has only false flags. After those parent
-snapshots, child-side target evaluation and redirect application proceed one
-at a time; an earlier failure prevents later child target evaluation and
-command execution. Standalone redirects have no stage row. Repeated lowerings
-of one source stage must agree.
-
-These remain actual native observations, not a portable ordering requirement.
-Under DG's explicit DD16 ruling, C++ evaluates and retains command/stage/reader
-arguments first, then evaluates and applies each attached redirect in order.
-Stage evaluation remains in the child after plumbing. The consumer validates
-the table's schema and the consistency of any rows present, but does not
-require a timing row for translation or use its timing/snapshot choices.
-Removing the rows or changing valid timing/masks leaves generated C++
-unchanged. No ordinary-command timing table is introduced to reproduce native
-partial-lifting behavior; the native ordering repair remains separately owned.
+Redirect order is language semantics, not a fact (DD#86 rule 10). A consumer
+evaluates and retains a command's arguments, then evaluates and applies each
+redirect in source order, stopping at the first failure, then runs the
+command. A stage does all of it in its child after pipeline plumbing.
 
 Each observation is `{block, instruction, origin, fact}`; instruction is null
 for a terminator. Source-origin instructions update the current origin; a
@@ -598,7 +570,7 @@ checked source operation/loop and stage marks. A captured named function may
 execute a parent-reader pipeline; DD139 rejects a read/readline stage or
 reader loop directly inside the capture's own pipeline producer.
 Read/readline contributes unless discarded; a final reader loop does not.
-JSON15 still requires `observations`, but empty evidence leaves these programs'
+JSON16 still requires `observations`, but empty evidence leaves these programs'
 generated C++ unchanged. Supplied reader launches require normal completion
 at every site. Repeated visits must agree with one another and the source;
 preserved-status completions do not satisfy normal completion. Discarded

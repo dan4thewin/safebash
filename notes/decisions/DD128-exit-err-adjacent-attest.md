@@ -432,17 +432,20 @@ Known residuals. The first two are permissive:
   global that main, or a signal checkpoint, left undisposed. ERR cannot
   write its inherited bindings at all (DD135).
 
-The other two can only over-refuse:
+~~The other two can only over-refuse:~~ The other can only over-refuse:
 
 - Dead code is checked as if reached. A loop body that never runs is still
   entered and loops back in the analysis, so a write in it, or a
   re-acquisition it could never repeat, is refused (~~adjpolicy.7~~, retired
   by journal 750: its condition ended in `break`, which DD143 refuses).
-- The analysis follows DG's arguments-first order (2026-11-07): the
+- ~~The analysis follows DG's arguments-first order (2026-11-07): the
   arguments' captures and disposals come before the redirect targets'.
   The runtime still reads a scalar target before the arguments
   (`q-stage-capture-redirect-order`). A `${x:!…}` target therefore
-  disposes earlier at runtime than the analysis assumes (dispose.15).
+  disposes earlier at runtime than the analysis assumes (dispose.15).~~
+  No longer a residual: since journal 758 the runtime also reads a target
+  after the arguments, the order the analysis follows, so dispose.15's
+  SB5114 is exact.
 
 A refused write over the whole binding counts as replacing what it
 overwrote, so a later write on that path is not reported again (dispose.1).

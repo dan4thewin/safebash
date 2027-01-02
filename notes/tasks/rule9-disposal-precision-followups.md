@@ -87,10 +87,13 @@ fixed first.
 
 ## Outside this task
 
-DD128's two over-refusing residuals belong elsewhere:
-- the arguments-first analysis order, against the runtime's early read of a
+DD128's ~~two~~ over-refusing residuals belong elsewhere:
+- ~~the arguments-first analysis order, against the runtime's early read of a
   scalar redirect target (dispose.15), belongs to
-  [q-stage-capture-redirect-order](q-stage-capture-redirect-order.md);
+  [q-stage-capture-redirect-order](q-stage-capture-redirect-order.md);~~
+  no longer a residual: journal 758 made the runtime read a target after
+  the arguments too ([q-stage-capture-redirect-order](q-stage-capture-redirect-order.md)),
+  so dispose.15's SB5114 is exact;
 - a loop body that cannot run, because its condition always breaks
   (adjpolicy.7), is still checked as reached and loops back. That is how
   the taint walk treats such a condition, not a rule 9 choice.

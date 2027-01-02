@@ -797,7 +797,7 @@ fn lift_cmdsub(
     let source = ssa.capture_source(capture_source);
     state.record_capture_result(capture_source, CaptureResultKind::Stdout);
     ssa.block_mut(*block).insts.push(SsaInst::Pipeline {
-        stages: vec![(name, argv.into_iter().skip(1).collect(), vec![])],
+        stages: vec![(name, argv.into_iter().skip(1).collect())],
         capture: PipelineCapture::Value {
             target: target.clone(),
             source,

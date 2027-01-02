@@ -44,11 +44,9 @@ date: 2026-10-03
    the functions it reaches, its captures and its background jobs. Reads
    follow DD#86's order: a redirected command's arguments, then each
    target beneath the redirects before it, then the command beneath them
-   all. Until `q-stage-capture-redirect-order` lands, a redirected stage's
-   argument reads are taken both ways: beneath its redirects, they read no
-   pipe; before them, they acquire its stdin. Both rules are
-   flow-insensitive. They are reported after the type check and the
-   transform, and before the SSA checks; `--no-taint` keeps them.
+   all, a stage's in its child. Both rules are flow-insensitive. They are
+   reported after the type check and the transform, and before the SSA
+   checks; `--no-taint` keeps them.
 
 ---
 
@@ -93,7 +91,7 @@ read the enclosing stdin.)
 
 Pipeline plumbing is not an attached command redirect. This ruling does
 not move argument work into the parent, rebind a parent reader's fd 0 or
-change lexical reader ownership. Enforcement remains pending in
+change lexical reader ownership. ~~Enforcement remains pending in
 `q-stage-capture-redirect-order`; the present stage implementation still
 installs attached redirects before argument captures. Until it lands, the
 acquisition-site census takes a redirected stage's argument reads both
@@ -103,7 +101,11 @@ run beneath the redirects, as native runs them, and read no pipe
 has it, and acquire the stage's stdin (pread.71). That arises only on a
 first stage, such as an inner pipeline's inside pipe-fed code. When the
 order lands, pread.70 compiles and pread.71's SB5100 becomes exact
-(journal 723).
+(journal 723).~~ Enforced since journal 758 (`q-stage-capture-redirect-order`),
+and the census walks a stage's argument reads in the statement order, one
+way only: before its redirects, acquiring the stage's stdin. pread.70's
+program compiles and reads the pipe (pread.83), and pread.71's SB5100 is
+exact.
 
 ## Why the loop runs in the parent
 
@@ -466,7 +468,8 @@ so on 2026-12-16 outown.70 was retired and outown.25 restored verbatim.
 Rewritten so their point no longer depends on a displaced or unread pipe:
 errors.sh 21.2 and 21.3 (an `echo` last stage), p518.9 (its failing open
 moves to fd 7), and stgarg.33 and stgarg.34 (the redirected stage moves
-first). New specs are pipe_functions.sh pf.85-87 and pread.1-45. Journal
+first; both retired by journal 758, succeeded by stgarg.38 and stgarg.39).
+New specs are pipe_functions.sh pf.85-87 and pread.1-45. Journal
 721. On 2026-12-16 pread.1-7 and pread.10-15 were retired, and pread.9,
 pread.16 and pread.17 rewritten (that addendum).
 
@@ -610,9 +613,9 @@ of an inner pipeline takes the same route through the taint walk
   stage reads, with the call chain when it is more than one call deep
   (pread.52, pread.53, pread.62). Under the strict rule, one redirect drew
   one SB4078 for every stage that reached it.
-- Until `q-stage-capture-redirect-order` lands, a redirected stage's
+- ~~Until `q-stage-capture-redirect-order` lands, a redirected stage's
   argument reads are taken both ways (the stage-arguments section above;
-  pread.70, pread.71).
+  pread.70, pread.71).~~ Retired when the order landed (journal 758).
 - The messages:
   - SB4078 on a stage: "this redirect takes the place of the pipe into its
     pipeline stage — every pipeline stage after the first must read its

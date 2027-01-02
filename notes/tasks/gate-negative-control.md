@@ -29,8 +29,9 @@ current spec files must be copied into a built worktree of the base revision
 and run from there. The hand-run version did exactly that.
 
 The output is a list to review, not a pass/fail count, because some new
-specs are controls that pass on both binaries by design (F2's stgarg.34 and
-stgarg.36). A prediction like the gate's (`NEGC=<n>` ids expected to pass on
+specs are controls that pass on both binaries by design (F2's stgarg.34,
+retired by journal 758, and stgarg.36). A prediction like the gate's
+(`NEGC=<n>` ids expected to pass on
 the base binary) would let it gate.
 
 ## Backlog grooming, 2026-12-12
